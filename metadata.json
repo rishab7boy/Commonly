@@ -1,0 +1,6 @@
+{
+  "name": "COMMONLY",
+  "description": "Solutions built for everyone. Made for everyday life — practical guidance for forms, documents, browser file tools, and everyday tasks.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

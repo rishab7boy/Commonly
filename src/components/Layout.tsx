@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { Menu, Moon, Sun, X } from 'lucide-react';
+import { Menu, Moon, Search, Sun, X } from 'lucide-react';
 import { BrandMark } from './BrandMark';
 import { getTranslations } from '../i18n/translations';
 import type { AppRoute, Language } from '../types/commonly';
@@ -11,6 +11,7 @@ interface LayoutProps {
   onToggleLanguage: () => void;
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
+  onOpenCommandPalette?: () => void;
   children: ReactNode;
 }
 
@@ -21,6 +22,7 @@ export function Layout({
   onToggleLanguage,
   theme,
   onToggleTheme,
+  onOpenCommandPalette,
   children,
 }: LayoutProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -29,6 +31,7 @@ export function Layout({
   const navItems: Array<{ route: AppRoute; label: string }> = [
     { route: '/', label: t.nav.home },
     { route: '/forms', label: t.nav.forms },
+    { route: '/calculators', label: t.nav.calculators },
     { route: '/documents', label: t.nav.documents },
     { route: '/tools', label: t.nav.tools },
     { route: '/everyday-help', label: t.nav.everydayHelp },
@@ -56,7 +59,7 @@ export function Layout({
       </a>
 
       <header className="sticky top-0 z-40 border-b border-neutral-200 bg-white/95 backdrop-blur-sm dark:border-neutral-800 dark:bg-[#0A0A0A]/95">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-8 px-4 py-3 sm:px-6">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3 sm:px-6 lg:gap-6">
           {/* Zone 1: Brand icon + COMMONLY wordmark */}
           <button
             type="button"
@@ -73,7 +76,7 @@ export function Layout({
           {/* Zone 2: Primary navigation links */}
           <nav
             aria-label="Primary navigation"
-            className="hidden md:flex items-center gap-6 text-sm font-medium"
+            className="hidden md:flex items-center gap-4 lg:gap-6 text-sm font-medium"
           >
             {navItems.map((item) => {
               const active = currentRoute === item.route;
@@ -95,8 +98,22 @@ export function Layout({
             })}
           </nav>
 
-          {/* Zone 3: Language & Theme controls + Mobile menu trigger */}
-          <div className="flex items-center gap-2 shrink-0">
+          {/* Zone 3: Quick Search (Ctrl+K), Language & Theme controls + Mobile menu trigger */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {onOpenCommandPalette && (
+              <button
+                type="button"
+                onClick={onOpenCommandPalette}
+                aria-label={t.controls.commandPalette}
+                title={`${t.controls.commandPalette} (Ctrl+K)`}
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-2 rounded-xl border border-neutral-200 px-2.5 text-xs font-medium text-neutral-700 whitespace-nowrap shrink-0 transition-colors hover:border-neutral-400 hover:bg-neutral-50 hover:text-neutral-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-950 dark:border-neutral-800 dark:text-neutral-300 dark:hover:border-neutral-600 dark:hover:bg-neutral-900 dark:hover:text-white dark:focus-visible:outline-white"
+              >
+                <Search className="h-4 w-4" aria-hidden="true" />
+                <kbd className="hidden lg:inline rounded border border-neutral-200 bg-neutral-50 px-1.5 py-0.5 font-mono text-[10px] text-neutral-500 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-400">
+                  Ctrl+K
+                </kbd>
+              </button>
+            )}
             <button
               type="button"
               onClick={onToggleLanguage}

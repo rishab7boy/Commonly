@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
-import { ArrowLeft, ArrowRight, Info } from 'lucide-react';
-import type { AppRoute, ProblemFinderResponse, ValidToolId } from '../types/commonly';
+import { ArrowLeft, ArrowRight, Check, Info } from 'lucide-react';
+import { getToolEntry } from '../utils/problemRouter';
+import type { AppRoute, ProblemFinderResponse } from '../types/commonly';
 
 interface ResultsPageProps {
   query: string;
@@ -9,63 +10,18 @@ interface ResultsPageProps {
   onOpenTool: (route: AppRoute, tab?: string, prefill?: Record<string, string>) => void;
 }
 
-const TOOL_TARGET_MAP: Record<Exclude<ValidToolId, 'none'>, { route: AppRoute; tab?: string; buttonLabel: string }> = {
-  'form-scholarship': {
-    route: '/forms',
-    tab: 'scholarship',
-    buttonLabel: 'Open Scholarship Application Letter',
-  },
-  'form-pdf-upload': {
-    route: '/forms',
-    tab: 'upload',
-    buttonLabel: 'Open Upload Blank PDF',
-  },
-  'tool-image-to-pdf': {
-    route: '/tools',
-    tab: 'image-to-pdf',
-    buttonLabel: 'Open Image to PDF',
-  },
-  'tool-pdf-merge': {
-    route: '/tools',
-    tab: 'pdf-merge',
-    buttonLabel: 'Open PDF Merge',
-  },
-  'tool-pdf-compress': {
-    route: '/tools',
-    tab: 'pdf-compress',
-    buttonLabel: 'Open PDF Compress',
-  },
-  'tool-image-resize': {
-    route: '/tools',
-    tab: 'image-resize',
-    buttonLabel: 'Open Image Resize',
-  },
-  'doc-application-letter': {
-    route: '/documents',
-    tab: 'application',
-    buttonLabel: 'Open Application Letter Builder',
-  },
-  'doc-cover-letter': {
-    route: '/documents',
-    tab: 'cover',
-    buttonLabel: 'Open Cover Letter Builder',
-  },
-  'doc-resume': {
-    route: '/documents',
-    tab: 'resume',
-    buttonLabel: 'Open Resume Builder',
-  },
-  'help-complaint-letter': {
-    route: '/everyday-help',
-    tab: 'complaint',
-    buttonLabel: 'Open Complaint & Refund Drafts',
-  },
-  'help-bill-explainer': {
-    route: '/everyday-help',
-    tab: 'bill',
-    buttonLabel: 'Open Bill & Notice Explainer',
-  },
-};
+const AVAILABLE_FALLBACK_TOOLS: Array<{ label: string; route: AppRoute; tab: string }> = [
+  { label: 'Student Calculators (SGPA, CGPA, Target CGPA, %)', route: '/calculators', tab: 'target' },
+  { label: 'Attendance 75% & Exam Countdown Planner', route: '/calculators', tab: 'attendance' },
+  { label: 'Unit, Age, Date & Word Counter', route: '/calculators', tab: 'unit-age-date' },
+  { label: 'Scholarship & Admission Document Checklist', route: '/calculators', tab: 'checklist' },
+  { label: 'Scholarship Application Letter', route: '/forms', tab: 'scholarship' },
+  { label: 'Upload & Fill a Blank PDF Form', route: '/forms', tab: 'upload' },
+  { label: 'Image to PDF / Merge / Compress / Resize', route: '/tools', tab: 'image-to-pdf' },
+  { label: 'Application, Cover Letter & Resume Builder', route: '/documents', tab: 'application' },
+  { label: 'Complaint / Refund / Warranty Drafts', route: '/everyday-help', tab: 'complaint' },
+  { label: 'Bill & Notice Explainer', route: '/everyday-help', tab: 'bill' },
+];
 
 export function ResultsPage({ query, result, onBackHome, onOpenTool }: ResultsPageProps) {
   const [followUpAnswers, setFollowUpAnswers] = useState<Record<string, string>>({});
@@ -93,15 +49,15 @@ export function ResultsPage({ query, result, onBackHome, onOpenTool }: ResultsPa
     );
   }
 
-  const target = result.tool !== 'none' ? TOOL_TARGET_MAP[result.tool] : null;
+  const target = getToolEntry(result.tool);
   const hasFollowUps = result.followUps.length > 0;
   const activeStep = result.matched ? (hasFollowUps ? 2 : 3) : 1;
 
   const progressSteps = [
     { num: 1, label: 'Describe' },
-    { num: 2, label: 'Follow-ups' },
+    { num: 2, label: 'Understand' },
     { num: 3, label: 'Complete' },
-    { num: 4, label: 'Review & Export' },
+    { num: 4, label: 'Review' },
   ];
 
   const handleContinue = (e: FormEvent) => {
@@ -121,29 +77,43 @@ export function ResultsPage({ query, result, onBackHome, onOpenTool }: ResultsPa
         <span>Back to Home</span>
       </button>
 
-      {/* 4-step progress indicator */}
+      {/* Animated 4-step progress tracker */}
       <nav aria-label="Solution progress" className="mt-6">
+        <div className="mb-2 h-1 w-full overflow-hidden rounded-full bg-neutral-200 dark:bg-neutral-800">
+          <div
+            className="h-full bg-neutral-950 transition-all duration-500 ease-out dark:bg-white"
+            style={{ width: `${(activeStep / 4) * 100}%` }}
+          />
+        </div>
         <ol className="grid grid-cols-2 gap-2 sm:grid-cols-4">
           {progressSteps.map((step) => {
-            const doneOrCurrent = step.num <= activeStep;
+            const completed = step.num < activeStep;
+            const current = step.num === activeStep;
             return (
               <li
                 key={step.num}
-                className={`rounded-xl border px-3 py-2.5 text-xs font-medium ${
-                  doneOrCurrent
+                aria-current={current ? 'step' : undefined}
+                className={`flex items-center gap-1.5 rounded-xl border px-3 py-2.5 text-xs font-medium transition-colors duration-300 ${
+                  current
                     ? 'border-neutral-950 bg-neutral-950 text-white dark:border-white dark:bg-white dark:text-neutral-950'
-                    : 'border-neutral-200 bg-neutral-50 text-neutral-500 dark:border-neutral-800 dark:bg-[#121212] dark:text-neutral-400'
+                    : completed
+                      ? 'border-neutral-400 bg-neutral-100 text-neutral-900 dark:border-neutral-600 dark:bg-neutral-900 dark:text-neutral-100'
+                      : 'border-neutral-200 bg-neutral-50 text-neutral-500 dark:border-neutral-800 dark:bg-[#121212] dark:text-neutral-400'
                 }`}
               >
-                <span className="font-mono tabular-nums mr-1.5">0{step.num}.</span>
-                {step.label}
+                {completed ? (
+                  <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                ) : (
+                  <span className="font-mono tabular-nums">0{step.num}.</span>
+                )}
+                <span>{step.label}</span>
               </li>
             );
           })}
         </ol>
       </nav>
 
-      {/* Routing mode notice */}
+      {/* Optional subtle note shown only if AI was unavailable */}
       {result.note && (
         <div className="mt-6 flex items-start gap-2.5 rounded-xl border border-neutral-200 bg-neutral-50 px-4 py-3 text-xs text-neutral-700 dark:border-neutral-800 dark:bg-[#121212] dark:text-neutral-300">
           <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
@@ -247,19 +217,12 @@ export function ResultsPage({ query, result, onBackHome, onOpenTool }: ResultsPa
               What is currently available in Commonly:
             </p>
             <div className="grid gap-3 sm:grid-cols-2">
-              {[
-                { label: 'Scholarship application letter', route: '/forms' as AppRoute, tab: 'scholarship' },
-                { label: 'Upload & fill a blank PDF', route: '/forms' as AppRoute, tab: 'upload' },
-                { label: 'Image to PDF / Merge / Compress / Resize', route: '/tools' as AppRoute, tab: 'image-to-pdf' },
-                { label: 'Application, Cover Letter & Resume Builder', route: '/documents' as AppRoute, tab: 'application' },
-                { label: 'Complaint / Refund / Warranty Drafts', route: '/everyday-help' as AppRoute, tab: 'complaint' },
-                { label: 'Bill & Notice Explainer', route: '/everyday-help' as AppRoute, tab: 'bill' },
-              ].map((item) => (
+              {AVAILABLE_FALLBACK_TOOLS.map((item) => (
                 <button
                   key={item.label}
                   type="button"
                   onClick={() => onOpenTool(item.route, item.tab)}
-                  className="flex min-h-[44px] items-center justify-between rounded-xl border border-neutral-200 px-4 py-3 text-left text-sm font-medium text-neutral-900 hover:border-neutral-950 dark:border-neutral-800 dark:text-neutral-100 dark:hover:border-white"
+                  className="card-tilt flex min-h-[44px] items-center justify-between gap-2 rounded-xl border border-neutral-200 px-4 py-3 text-left text-sm font-medium text-neutral-900 hover:border-neutral-950 dark:border-neutral-800 dark:text-neutral-100 dark:hover:border-white"
                 >
                   <span>{item.label}</span>
                   <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />

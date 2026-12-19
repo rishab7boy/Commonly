@@ -2,6 +2,7 @@ export type AppRoute =
   | '/'
   | '/results'
   | '/forms'
+  | '/calculators'
   | '/documents'
   | '/tools'
   | '/everyday-help'
@@ -11,6 +12,8 @@ export type AppRoute =
   | '/contact';
 
 export type Language = 'en' | 'hi';
+
+export type SearchMode = 'auto' | 'form' | 'document' | 'calculator' | 'tool';
 
 export type ValidToolId =
   | 'form-scholarship'
@@ -24,6 +27,16 @@ export type ValidToolId =
   | 'doc-resume'
   | 'help-complaint-letter'
   | 'help-bill-explainer'
+  | 'calc-sgpa'
+  | 'calc-cgpa'
+  | 'calc-target'
+  | 'calc-percentage'
+  | 'calc-attendance'
+  | 'calc-study'
+  | 'calc-grade-converter'
+  | 'calc-unit-age-date'
+  | 'calc-word-counter'
+  | 'calc-checklist'
   | 'none';
 
 export interface FollowUpQuestion {
@@ -41,8 +54,9 @@ export interface ProblemFinderResponse {
   summary: string;
   followUps: FollowUpQuestion[];
   matched: boolean;
-  mode: 'ai' | 'fallback';
+  mode: 'ai' | 'local';
   note?: string;
+  aiUnavailable?: boolean;
 }
 
 export type FormCategory =

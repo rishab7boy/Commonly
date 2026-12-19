@@ -9,6 +9,7 @@ export interface Translations {
   nav: {
     home: string;
     forms: string;
+    calculators: string;
     documents: string;
     tools: string;
     everydayHelp: string;
@@ -23,6 +24,7 @@ export interface Translations {
     themeLight: string;
     themeDark: string;
     switchLanguage: string;
+    commandPalette: string;
   };
   home: {
     headline: string;
@@ -45,7 +47,7 @@ export interface Translations {
       title: string;
       description: string;
       actionLabel: string;
-      route: '/forms' | '/tools' | '/documents' | '/everyday-help';
+      route: '/forms' | '/calculators' | '/tools' | '/documents' | '/everyday-help';
       tab?: string;
     }>;
     howItWorksTitle: string;
@@ -77,6 +79,7 @@ const en: Translations = {
   nav: {
     home: 'Home',
     forms: 'Form Assistant',
+    calculators: 'Calculators',
     documents: 'Documents',
     tools: 'Tools',
     everydayHelp: 'Everyday Help',
@@ -91,43 +94,48 @@ const en: Translations = {
     themeLight: 'Light mode',
     themeDark: 'Dark mode',
     switchLanguage: 'हिन्दी',
+    commandPalette: 'Quick search',
   },
   home: {
     headline: "Got a problem? Let's solve it.",
     subline:
-      'From filling out applications to handling everyday tasks, find practical solutions in one place.',
+      'From filling out applications and planning CGPA to handling everyday tasks, find practical solutions in one place.',
     inputLabel: 'Describe your task or problem',
     inputPlaceholder: 'Describe what you need help with...',
     rotatingPrompts: [
       'I need help filling out a scholarship form.',
+      'I want 9 CGPA, how much SGPA do I need?',
       'I want to turn an image into a PDF.',
       'Help me write an application letter.',
+      'Check my 75% attendance requirement.',
       'I need to prepare a resume for an internship.',
-      'Explain a utility bill or fee notice in simple language.',
     ],
     findButton: 'Find my solution',
-    findingButton: 'Finding solution...',
+    findingButton: 'Searching your solution...',
     emptyError: 'Please describe what you need help with before continuing.',
     chipsLabel: 'Common requests',
     chips: [
       'I need help filling out a scholarship form.',
+      'I want 9 CGPA, how much SGPA do I need?',
       'I want to turn an image into a PDF.',
       'Help me write an application letter.',
       'I need to prepare a resume for an internship.',
-      'Explain this form in simple language.',
+      'Attendance 75% calculator',
     ],
     tickerLabel: 'Everyday tasks supported',
     tickerItems: [
       'Scholarship application letter',
+      'SGPA & CGPA calculator',
+      'Target CGPA planner',
+      '75% attendance tracker',
+      'Exam countdown & study plan',
       'Fillable PDF reader',
       'Image to PDF in browser',
-      'Merge PDF pages',
-      'Compress PDF size',
-      'Resize JPG & PNG',
+      'Merge & compress PDFs',
       'Application & cover letters',
       'Internship resume builder',
-      'Complaint & refund drafts',
-      'Bill & notice explainer',
+      'Document checklist builder',
+      'Complaint & bill explainer',
     ],
     popularTitle: 'Popular solutions',
     popularSubtitle: 'Open any working tool directly, or describe your task above.',
@@ -143,6 +151,16 @@ const en: Translations = {
         tab: 'scholarship',
       },
       {
+        id: 'student-calculators',
+        kicker: 'Student Calculators',
+        title: 'SGPA, CGPA & target planner',
+        description:
+          'Editable grade scales, semester trend charts, what-if target slider, 75% attendance, and CGPA to % converter.',
+        actionLabel: 'Open Calculators',
+        route: '/calculators',
+        tab: 'target',
+      },
+      {
         id: 'upload-pdf',
         kicker: 'Form Assistant',
         title: 'Upload & fill a blank PDF',
@@ -155,22 +173,12 @@ const en: Translations = {
       {
         id: 'image-to-pdf',
         kicker: 'Browser Tools',
-        title: 'Turn images into a PDF',
+        title: 'Image to PDF & PDF tools',
         description:
-          'Combine JPG or PNG scans into a single clean PDF locally in your browser without uploading files.',
-        actionLabel: 'Open Image to PDF',
+          'Turn JPG/PNG into PDF, merge pages, compress structure, or resize photos locally without uploading files.',
+        actionLabel: 'Open Tools',
         route: '/tools',
         tab: 'image-to-pdf',
-      },
-      {
-        id: 'merge-compress-pdf',
-        kicker: 'Browser Tools',
-        title: 'Merge or compress PDFs',
-        description:
-          'Reorder and join multiple PDFs or optimize file structure locally on your device.',
-        actionLabel: 'Open PDF tools',
-        route: '/tools',
-        tab: 'pdf-merge',
       },
       {
         id: 'letters-resume',
@@ -257,6 +265,7 @@ const hi: Translations = {
   nav: {
     home: 'होम',
     forms: 'फ़ॉर्म सहायक',
+    calculators: 'कैलकुलेटर',
     documents: 'दस्तावेज़',
     tools: 'टूल्स',
     everydayHelp: 'रोज़मर्रा सहायता',
@@ -271,43 +280,46 @@ const hi: Translations = {
     themeLight: 'लाइट मोड',
     themeDark: 'डार्क मोड',
     switchLanguage: 'English',
+    commandPalette: 'त्वरित खोज',
   },
   home: {
     headline: 'कोई समस्या है? आइए हल करें।',
     subline:
-      'आवेदन फ़ॉर्म भरने से लेकर रोज़मर्रा के कामों तक, एक ही जगह पर व्यावहारिक समाधान पाएं।',
+      'आवेदन फ़ॉर्म भरने और CGPA गणना से लेकर रोज़मर्रा के कामों तक, एक ही जगह पर व्यावहारिक समाधान पाएं।',
     inputLabel: 'अपनी समस्या या काम लिखें',
     inputPlaceholder: 'बताएं कि आपको किस काम में मदद चाहिए...',
     rotatingPrompts: [
       'मुझे छात्रवृत्ति फ़ॉर्म भरने में मदद चाहिए।',
+      'I want 9 CGPA, how much SGPA do I need?',
       'मैं एक छवि को PDF में बदलना चाहता हूँ।',
       'आवेदन पत्र लिखने में मेरी मदद करें।',
       'मुझे इंटर्नशिप के लिए रिज्यूमे तैयार करना है।',
-      'इस फ़ॉर्म को सरल भाषा में समझाएं।',
     ],
     findButton: 'समाधान खोजें',
-    findingButton: 'खोज रहे हैं...',
+    findingButton: 'समाधान खोज रहे हैं...',
     emptyError: 'कृपया आगे बढ़ने से पहले लिखें कि आपको किस काम में मदद चाहिए।',
     chipsLabel: 'आम अनुरोध',
     chips: [
       'I need help filling out a scholarship form.',
+      'I want 9 CGPA, how much SGPA do I need?',
       'I want to turn an image into a PDF.',
       'Help me write an application letter.',
       'I need to prepare a resume for an internship.',
-      'Explain this form in simple language.',
+      'Attendance 75% calculator',
     ],
     tickerLabel: 'उपलब्ध रोज़मर्रा के कार्य',
     tickerItems: [
       'छात्रवृत्ति आवेदन पत्र',
+      'SGPA और CGPA कैलकुलेटर',
+      'लक्ष्य CGPA प्लानर',
+      '75% उपस्थिति कैलकुलेटर',
       'फ़ॉर्म PDF रीडर',
       'ब्राउज़र में छवि से PDF',
-      'PDF पेज जोड़ें',
-      'PDF साइज़ कम करें',
-      'JPG और PNG रीसाइज़',
+      'PDF जोड़ें या संपीड़ित करें',
       'आवेदन और कवर लेटर',
       'इंटर्नशिप रिज्यूमे बिल्डर',
-      'शिकायत और रिफ़ंड पत्र',
-      'बिल और नोटिस व्याख्या',
+      'दस्तावेज़ चेकलिस्ट',
+      'शिकायत और बिल व्याख्या',
     ],
     popularTitle: 'लोकप्रिय समाधान',
     popularSubtitle: 'सीधे किसी टूल को खोलें या ऊपर अपना काम लिखें।',
@@ -323,6 +335,16 @@ const hi: Translations = {
         tab: 'scholarship',
       },
       {
+        id: 'student-calculators',
+        kicker: 'छात्र कैलकुलेटर',
+        title: 'SGPA, CGPA और लक्ष्य प्लानर',
+        description:
+          'संपादन योग्य ग्रेड स्केल, सेमेस्टर ट्रेंड चार्ट, लक्ष्य स्लाइडर, 75% उपस्थिति और CGPA से % रूपांतरण।',
+        actionLabel: 'कैलकुलेटर खोलें',
+        route: '/calculators',
+        tab: 'target',
+      },
+      {
         id: 'upload-pdf',
         kicker: 'फ़ॉर्म सहायक',
         title: 'खाली PDF अपलोड करें और भरें',
@@ -335,22 +357,12 @@ const hi: Translations = {
       {
         id: 'image-to-pdf',
         kicker: 'ब्राउज़र टूल्स',
-        title: 'छवि को PDF में बदलें',
+        title: 'छवि से PDF और PDF टूल्स',
         description:
-          'बिना सर्वर पर भेजे, सीधे अपने ब्राउज़र में JPG या PNG फ़ोटो को PDF बनाएं।',
-        actionLabel: 'Image to PDF खोलें',
+          'बिना सर्वर पर भेजे, अपने डिवाइस पर ही छवि को PDF बनाएं, PDF जोड़ें या फ़ाइल संरचना संपीड़ित करें।',
+        actionLabel: 'टूल्स खोलें',
         route: '/tools',
         tab: 'image-to-pdf',
-      },
-      {
-        id: 'merge-compress-pdf',
-        kicker: 'ब्राउज़र टूल्स',
-        title: 'PDF जोड़ें या संपीड़ित करें',
-        description:
-          'अपने डिवाइस पर ही कई PDF फ़ाइलें जोड़ें या फ़ाइल संरचना को ऑप्टिमाइज़ करें।',
-        actionLabel: 'PDF टूल्स खोलें',
-        route: '/tools',
-        tab: 'pdf-merge',
       },
       {
         id: 'letters-resume',

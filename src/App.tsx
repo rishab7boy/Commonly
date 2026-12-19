@@ -1,18 +1,23 @@
 import { useCallback, useEffect, useState } from 'react';
+import { CommandPalette } from './components/CommandPalette';
 import { Layout } from './components/Layout';
-import { HomePage } from './pages/HomePage';
-import { ResultsPage } from './pages/ResultsPage';
-import { FormsPage } from './pages/FormsPage';
-import { ToolsPage } from './pages/ToolsPage';
+import { ToastContainer, useToasts } from './components/Toast';
+import { CalculatorsPage } from './pages/CalculatorsPage';
 import { DocumentsPage } from './pages/DocumentsPage';
 import { EverydayHelpPage } from './pages/EverydayHelpPage';
+import { FormsPage } from './pages/FormsPage';
+import { HomePage } from './pages/HomePage';
 import { AboutPage, ContactPage, PrivacyPage, TermsPage } from './pages/InfoPages';
-import type { AppRoute, Language, ProblemFinderResponse } from './types/commonly';
+import { ResultsPage } from './pages/ResultsPage';
+import { ToolsPage } from './pages/ToolsPage';
+import { localRouteProblem, resolveProblem } from './utils/problemRouter';
+import type { AppRoute, Language, ProblemFinderResponse, SearchMode } from './types/commonly';
 
 const VALID_ROUTES = new Set<AppRoute>([
   '/',
   '/results',
   '/forms',
+  '/calculators',
   '/documents',
   '/tools',
   '/everyday-help',
@@ -22,15 +27,24 @@ const VALID_ROUTES = new Set<AppRoute>([
   '/contact',
 ]);
 
-function parseCurrentRoute(): AppRoute {
+function parseHashRoute(): AppRoute {
+  const rawHash = window.location.hash.replace(/^#/, '');
+  if (rawHash) {
+    const cleanPath = rawHash.split('?')[0] as AppRoute;
+    if (VALID_ROUTES.has(cleanPath)) return cleanPath;
+  }
   const pathname = window.location.pathname as AppRoute;
-  return VALID_ROUTES.has(pathname) ? pathname : '/';
+  if (VALID_ROUTES.has(pathname)) return pathname;
+  return '/';
 }
 
 export default function App() {
-  const [route, setRoute] = useState<AppRoute>(parseCurrentRoute);
+  const [route, setRoute] = useState<AppRoute>(parseHashRoute);
   const [activeTab, setActiveTab] = useState<string | undefined>(undefined);
   const [toolPrefill, setToolPrefill] = useState<Record<string, string> | undefined>(undefined);
+  const [commandOpen, setCommandOpen] = useState(false);
+
+  const { toasts, pushToast, dismissToast } = useToasts();
 
   const [language, setLanguage] = useState<Language>(() => {
     try {
@@ -72,20 +86,38 @@ export default function App() {
     }
   }, [language]);
 
+  // Hash-based routing listener so static hosts never 404
   useEffect(() => {
-    const onPopState = () => {
-      setRoute(parseCurrentRoute());
+    const syncRoute = () => {
+      setRoute(parseHashRoute());
     };
-    window.addEventListener('popstate', onPopState);
-    return () => window.removeEventListener('popstate', onPopState);
+    window.addEventListener('hashchange', syncRoute);
+    window.addEventListener('popstate', syncRoute);
+    return () => {
+      window.removeEventListener('hashchange', syncRoute);
+      window.removeEventListener('popstate', syncRoute);
+    };
+  }, []);
+
+  // Global Ctrl+K / Cmd+K shortcut for Command Palette
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
   const navigate = useCallback(
     (nextRoute: AppRoute, tab?: string, prefill?: Record<string, string>) => {
       setActiveTab(tab);
       setToolPrefill(prefill);
-      if (window.location.pathname !== nextRoute) {
-        window.history.pushState({}, '', nextRoute);
+      const targetHash = `#${nextRoute}`;
+      if (window.location.hash !== targetHash) {
+        window.location.hash = nextRoute;
       }
       setRoute(nextRoute);
       window.scrollTo({ top: 0, behavior: 'auto' });
@@ -93,81 +125,114 @@ export default function App() {
     []
   );
 
-  const handleSearchProblem = async (query: string) => {
+  const handleSearchProblem = async (query: string, mode: SearchMode = 'auto') => {
+    const trimmed = query.trim();
+    if (!trimmed) {
+      pushToast('Please enter a problem or task first.', 'error');
+      return;
+    }
+
     setIsSearching(true);
-    setLastQuery(query);
+    setLastQuery(trimmed);
+
+    const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+    const minDelayMs = reducedMotion ? 0 : 600;
+
     try {
-      const response = await fetch('/api/problem-finder', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query }),
-      });
-      const data = (await response.json()) as ProblemFinderResponse;
-      setFinderResult(data);
+      const [resolved] = await Promise.all([
+        resolveProblem(trimmed, mode),
+        new Promise<void>((resolve) => {
+          window.setTimeout(resolve, minDelayMs);
+        }),
+      ]);
+      setFinderResult(resolved);
       navigate('/results');
+      if (resolved.matched) {
+        pushToast(`Found: ${resolved.title}`, 'success');
+      } else {
+        pushToast('No exact tool matched. Showing all available tools.', 'info');
+      }
     } catch {
+      const fallback = localRouteProblem(trimmed, mode);
       setFinderResult({
-        category: 'Offline Fallback',
-        tool: 'none',
-        title: 'Could not reach the router right now',
-        summary:
-          'We could not contact the problem router. You can open any working tool directly below.',
-        followUps: [],
-        matched: false,
-        mode: 'fallback',
-        note: 'AI routing not configured',
+        ...fallback,
+        aiUnavailable: true,
+        note: 'Using instant browser routing (AI upgrade unavailable).',
       });
       navigate('/results');
+      pushToast('Switched to instant browser routing.', 'info');
     } finally {
       setIsSearching(false);
     }
   };
 
   return (
-    <Layout
-      currentRoute={route}
-      onNavigate={(r) => navigate(r)}
-      language={language}
-      onToggleLanguage={() => setLanguage((prev) => (prev === 'en' ? 'hi' : 'en'))}
-      theme={theme}
-      onToggleTheme={() => setTheme((prev) => (prev === 'light' ? 'dark' : 'light'))}
-    >
-      {route === '/' && (
-        <HomePage
-          language={language}
-          onSearchProblem={handleSearchProblem}
-          isSearching={isSearching}
-          onNavigateWithTab={(r, tab) => navigate(r, tab)}
-        />
-      )}
+    <>
+      <Layout
+        currentRoute={route}
+        onNavigate={(r) => navigate(r)}
+        language={language}
+        onToggleLanguage={() => setLanguage((prev) => (prev === 'en' ? 'hi' : 'en'))}
+        theme={theme}
+        onToggleTheme={() => setTheme((prev) => (prev === 'light' ? 'dark' : 'light'))}
+        onOpenCommandPalette={() => setCommandOpen(true)}
+      >
+        {route === '/' && (
+          <HomePage
+            language={language}
+            onSearchProblem={handleSearchProblem}
+            isSearching={isSearching}
+            onNavigateWithTab={(r, tab) => navigate(r, tab)}
+            onToast={pushToast}
+          />
+        )}
 
-      {route === '/results' && (
-        <ResultsPage
-          query={lastQuery}
-          result={finderResult}
-          onBackHome={() => navigate('/')}
-          onOpenTool={(r, tab, prefill) => navigate(r, tab, prefill)}
-        />
-      )}
+        {route === '/results' && (
+          <ResultsPage
+            query={lastQuery}
+            result={finderResult}
+            onBackHome={() => navigate('/')}
+            onOpenTool={(r, tab, prefill) => navigate(r, tab, prefill)}
+          />
+        )}
 
-      {route === '/forms' && (
-        <FormsPage
-          initialTab={activeTab}
-          prefill={toolPrefill}
-          onOpenDocuments={() => navigate('/documents', 'application')}
-        />
-      )}
+        {route === '/forms' && (
+          <FormsPage
+            initialTab={activeTab}
+            prefill={toolPrefill}
+            onOpenDocuments={() => navigate('/documents', 'application')}
+          />
+        )}
 
-      {route === '/documents' && <DocumentsPage initialTab={activeTab} prefill={toolPrefill} />}
+        {route === '/calculators' && (
+          <CalculatorsPage
+            initialTab={activeTab}
+            prefill={toolPrefill}
+            onToast={pushToast}
+          />
+        )}
 
-      {route === '/tools' && <ToolsPage initialTab={activeTab} prefill={toolPrefill} />}
+        {route === '/documents' && <DocumentsPage initialTab={activeTab} prefill={toolPrefill} />}
 
-      {route === '/everyday-help' && <EverydayHelpPage initialTab={activeTab} prefill={toolPrefill} />}
+        {route === '/tools' && <ToolsPage initialTab={activeTab} prefill={toolPrefill} />}
 
-      {route === '/about' && <AboutPage onNavigate={(r) => navigate(r)} />}
-      {route === '/privacy' && <PrivacyPage />}
-      {route === '/terms' && <TermsPage />}
-      {route === '/contact' && <ContactPage />}
-    </Layout>
+        {route === '/everyday-help' && (
+          <EverydayHelpPage initialTab={activeTab} prefill={toolPrefill} />
+        )}
+
+        {route === '/about' && <AboutPage onNavigate={(r) => navigate(r)} />}
+        {route === '/privacy' && <PrivacyPage />}
+        {route === '/terms' && <TermsPage />}
+        {route === '/contact' && <ContactPage />}
+      </Layout>
+
+      <CommandPalette
+        open={commandOpen}
+        onClose={() => setCommandOpen(false)}
+        onJump={(r, tab) => navigate(r, tab)}
+      />
+
+      <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+    </>
   );
 }

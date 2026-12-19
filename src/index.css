@@ -59,11 +59,321 @@
   transform: translateY(-2px);
 }
 
+@keyframes problem-scan-slide {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(300%);
+  }
+}
+
+@keyframes problem-scan-slide-reverse {
+  0% {
+    transform: translateX(300%);
+  }
+  100% {
+    transform: translateX(-100%);
+  }
+}
+
+@keyframes problem-laser-sweep {
+  0% {
+    transform: translateY(-4px);
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.7;
+  }
+  50% {
+    transform: translateY(96px);
+    opacity: 0.85;
+  }
+  88% {
+    opacity: 0.7;
+  }
+  100% {
+    transform: translateY(-4px);
+    opacity: 0;
+  }
+}
+
+@keyframes problem-beam-orbit {
+  0% {
+    stroke-dashoffset: 100;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes problem-border-pulse-light {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(10, 10, 10, 0.12), 0 8px 28px -12px rgba(10, 10, 10, 0.22);
+  }
+  50% {
+    box-shadow: 0 0 0 5px rgba(10, 10, 10, 0.06), 0 10px 32px -10px rgba(10, 10, 10, 0.3);
+  }
+}
+
+@keyframes problem-border-pulse-dark {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(255, 255, 255, 0.18), 0 8px 28px -12px rgba(255, 255, 255, 0.18);
+  }
+  50% {
+    box-shadow: 0 0 0 5px rgba(255, 255, 255, 0.08), 0 10px 32px -10px rgba(255, 255, 255, 0.26);
+  }
+}
+
+@keyframes problem-wave {
+  0%, 100% {
+    transform: scaleY(0.28);
+    opacity: 0.45;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+@keyframes problem-text-pulse {
+  0%, 100% {
+    opacity: 0.78;
+  }
+  50% {
+    opacity: 0.42;
+  }
+}
+
+.problem-box-searching {
+  animation: problem-border-pulse-light 1.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.dark .problem-box-searching {
+  animation: problem-border-pulse-dark 1.8s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.problem-scan-bar {
+  width: 34%;
+  animation: problem-scan-slide 1.25s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  will-change: transform;
+}
+
+.problem-scan-bar-reverse {
+  width: 30%;
+  animation: problem-scan-slide-reverse 1.45s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  will-change: transform;
+}
+
+.problem-laser-line {
+  animation: problem-laser-sweep 1.85s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+  will-change: transform, opacity;
+}
+
+.problem-beam-rect {
+  stroke-dasharray: 22 78;
+  animation: problem-beam-orbit 2.1s linear infinite;
+}
+
+.problem-beam-rect-delayed {
+  stroke-dasharray: 18 82;
+  animation: problem-beam-orbit 2.1s linear infinite;
+  animation-delay: -1.05s;
+}
+
+.problem-wave-bar {
+  transform-origin: center;
+  animation: problem-wave 0.95s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.problem-wave-bar:nth-child(2) {
+  animation-delay: 0.1s;
+}
+
+.problem-wave-bar:nth-child(3) {
+  animation-delay: 0.22s;
+}
+
+.problem-wave-bar:nth-child(4) {
+  animation-delay: 0.34s;
+}
+
+.problem-wave-bar:nth-child(5) {
+  animation-delay: 0.22s;
+}
+
+.problem-wave-bar:nth-child(6) {
+  animation-delay: 0.1s;
+}
+
+.problem-wave-bar:nth-child(7) {
+  animation-delay: 0s;
+}
+
+.problem-input-searching {
+  animation: problem-text-pulse 1.5s ease-in-out infinite;
+}
+
+/* Restrained ice-blue glow accent — scoped strictly to the main Home search box */
+@keyframes search-border-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.search-glass-shell {
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  background: rgba(255, 255, 255, 0.78);
+  border: 1px solid rgba(15, 23, 42, 0.14);
+  box-shadow:
+    0 12px 36px -18px rgba(10, 10, 10, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.75);
+  transition: border-color 220ms ease, box-shadow 260ms ease, background-color 220ms ease;
+}
+
+.dark .search-glass-shell {
+  background: rgba(18, 18, 20, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow:
+    0 14px 40px -18px rgba(0, 0, 0, 0.7),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.search-glass-shell:hover {
+  border-color: rgba(125, 211, 252, 0.55);
+}
+
+.search-glass-shell:focus-within,
+.search-glass-shell.is-active {
+  border-color: rgba(56, 189, 248, 0.65);
+  box-shadow:
+    0 0 0 3px rgba(125, 211, 252, 0.2),
+    0 0 28px -4px rgba(56, 189, 248, 0.28),
+    0 14px 36px -16px rgba(10, 10, 10, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85);
+}
+
+.dark .search-glass-shell:focus-within,
+.dark .search-glass-shell.is-active {
+  border-color: rgba(125, 211, 252, 0.72);
+  box-shadow:
+    0 0 0 3px rgba(56, 189, 248, 0.18),
+    0 0 34px -6px rgba(125, 211, 252, 0.34),
+    0 18px 42px -18px rgba(0, 0, 0, 0.75),
+    inset 0 1px 0 rgba(224, 242, 254, 0.16);
+}
+
+.search-glass-shimmer {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(125, 211, 252, 0.18) 28%,
+    rgba(186, 230, 253, 0.92) 50%,
+    rgba(125, 211, 252, 0.18) 72%,
+    transparent 100%
+  );
+  background-size: 200% 100%;
+  animation: search-border-shimmer 3.2s linear infinite;
+}
+
+.dark .search-glass-shimmer {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(56, 189, 248, 0.22) 28%,
+    rgba(224, 242, 254, 0.9) 50%,
+    rgba(56, 189, 248, 0.22) 72%,
+    transparent 100%
+  );
+  background-size: 200% 100%;
+}
+
+/* Monochrome shimmer skeleton for ~600ms search transition */
+@keyframes shimmer-skeleton {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.animate-shimmer-skeleton {
+  background: linear-gradient(
+    90deg,
+    rgba(229, 229, 229, 0.75) 25%,
+    rgba(245, 245, 245, 0.95) 50%,
+    rgba(229, 229, 229, 0.75) 75%
+  );
+  background-size: 200% 100%;
+  animation: shimmer-skeleton 1.15s ease-in-out infinite;
+}
+
+.dark .animate-shimmer-skeleton {
+  background: linear-gradient(
+    90deg,
+    rgba(38, 38, 38, 0.85) 25%,
+    rgba(64, 64, 64, 0.9) 50%,
+    rgba(38, 38, 38, 0.85) 75%
+  );
+  background-size: 200% 100%;
+}
+
+/* Toast notification enter */
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-toast-in {
+  animation: toast-in 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Scroll-reveal observer utility */
+.scroll-reveal {
+  opacity: 0;
+  transform: translateY(16px);
+  transition: opacity 520ms cubic-bezier(0.16, 1, 0.3, 1), transform 520ms cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: opacity, transform;
+}
+
+.scroll-reveal.is-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+/* Subtle 3D tilt/lift on interactive cards */
+.card-tilt {
+  transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1), border-color 180ms ease, background-color 180ms ease, box-shadow 200ms ease;
+  transform-style: preserve-3d;
+}
+
+.card-tilt:hover {
+  transform: perspective(900px) translateY(-3px) rotateX(1.5deg) rotateY(-1deg);
+  box-shadow: 0 10px 26px -18px rgba(10, 10, 10, 0.25);
+}
+
+.dark .card-tilt:hover {
+  box-shadow: 0 12px 28px -18px rgba(0, 0, 0, 0.85);
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
   }
-  .animate-fade-up {
+  .animate-fade-up,
+  .animate-toast-in {
     animation: none !important;
     opacity: 1 !important;
     transform: none !important;
@@ -74,8 +384,43 @@
     width: 100%;
   }
   .hover-lift,
-  .hover-lift:hover {
+  .hover-lift:hover,
+  .card-tilt,
+  .card-tilt:hover {
     transition: none !important;
     transform: none !important;
+    box-shadow: none !important;
+  }
+  .scroll-reveal {
+    opacity: 1 !important;
+    transform: none !important;
+    transition: none !important;
+  }
+  .search-glass-shimmer,
+  .animate-shimmer-skeleton,
+  .problem-box-searching,
+  .dark .problem-box-searching,
+  .problem-scan-bar,
+  .problem-scan-bar-reverse,
+  .problem-laser-line,
+  .problem-beam-rect,
+  .problem-beam-rect-delayed,
+  .problem-wave-bar,
+  .problem-input-searching {
+    animation: none !important;
+  }
+  .problem-scan-bar,
+  .problem-scan-bar-reverse {
+    width: 100%;
+    transform: none;
+    opacity: 0.4;
+  }
+  .problem-laser-line {
+    opacity: 0;
+  }
+  .problem-beam-rect,
+  .problem-beam-rect-delayed {
+    stroke-dasharray: none;
+    opacity: 0.5;
   }
 }

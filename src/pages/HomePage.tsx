@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEven
 import {
   ArrowRight,
   ArrowUp,
+  Briefcase,
   ChevronDown,
   FileText,
   FileUp,
@@ -10,8 +11,10 @@ import {
   Loader2,
   Mic,
   MicOff,
+  Play,
   Plus,
   ShieldCheck,
+  Wand2,
 } from 'lucide-react';
 import { AnimatedCounter } from '../components/AnimatedCounter';
 import { HeroCartoonDoodles, LeafMascot } from '../components/CartoonEffects';
@@ -335,7 +338,9 @@ export function HomePage({
         : `${currentPromptText.slice(0, typedLength)}${cursorOn ? '▍' : ''}`;
 
   const quickAttachItems: Array<{ label: string; route: AppRoute; tab: string; icon: typeof FileUp }> = [
+    { label: 'Form Auto-Fill Assistant', route: '/forms', tab: 'assistant', icon: Wand2 },
     { label: 'Upload a blank PDF form', route: '/forms', tab: 'upload', icon: FileUp },
+    { label: 'Business & Software Teams', route: '/workspace', tab: 'invoice', icon: Briefcase },
     { label: 'Turn images into a PDF', route: '/tools', tab: 'image-to-pdf', icon: ImageIcon },
     { label: 'Merge PDF files locally', route: '/tools', tab: 'pdf-merge', icon: FileText },
     { label: 'Document checklist builder', route: '/calculators', tab: 'checklist', icon: ListChecks },
@@ -604,6 +609,31 @@ export function HomePage({
             </button>
           </div>
 
+          {/* Direct quick-launch row for new capabilities */}
+          <div className="flex flex-wrap items-center gap-2.5 pt-1">
+            <button
+              type="button"
+              onClick={() => onNavigateWithTab('/forms', 'assistant')}
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-neutral-300 bg-white px-3.5 text-xs font-semibold text-neutral-900 transition-colors hover:border-neutral-950 hover:bg-neutral-50 dark:border-neutral-700 dark:bg-[#121212] dark:text-neutral-100 dark:hover:border-white"
+            >
+              <Wand2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Auto-Fill Assistant</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigateWithTab('/workspace', 'invoice')}
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-neutral-300 bg-white px-3.5 text-xs font-semibold text-neutral-900 transition-colors hover:border-neutral-950 hover:bg-neutral-50 dark:border-neutral-700 dark:bg-[#121212] dark:text-neutral-100 dark:hover:border-white"
+            >
+              <Briefcase className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Business & Company Tools</span>
+            </button>
+          </div>
+
+          {/* 4-step promise strip aligned with the intro video */}
+          <p className="text-xs font-medium tracking-wide text-neutral-600 dark:text-neutral-400">
+            Describe it · Follow the steps · Review it · Download it
+          </p>
+
           {/* ~600ms monochrome shimmer skeleton shown while searching */}
           {isSearching && (
             <div
@@ -797,6 +827,33 @@ export function HomePage({
                 </p>
               </div>
             ))}
+          </div>
+        </div>
+      </section>
+
+      {/* Final section: Watch Intro Video (42s vertical MP4) */}
+      <section className="scroll-reveal border-t border-neutral-200 bg-neutral-50 dark:border-neutral-800 dark:bg-[#0E0E0E]">
+        <div className="mx-auto flex max-w-6xl flex-col items-start justify-between gap-6 px-4 py-14 sm:flex-row sm:items-center sm:px-6">
+          <div className="max-w-xl space-y-2">
+            <p className="text-xs font-semibold tracking-wider text-neutral-500 dark:text-neutral-400">
+              42-second vertical intro
+            </p>
+            <h2 className="text-2xl font-bold tracking-tight text-neutral-950 sm:text-3xl dark:text-white">
+              Watch how COMMONLY works
+            </h2>
+            <p className="text-sm leading-relaxed text-neutral-600 dark:text-neutral-300">
+              See the full story — Describe it, Follow the steps, Review it, Download it — and download the vertical 1080×1920 MP4 with music.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={() => onNavigateWithTab('/intro')}
+              className="inline-flex min-h-[46px] items-center gap-2 rounded-xl bg-neutral-950 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-neutral-800 dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200"
+            >
+              <Play className="h-4 w-4" aria-hidden="true" />
+              <span>Watch intro video</span>
+            </button>
           </div>
         </div>
       </section>

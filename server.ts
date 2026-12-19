@@ -14,6 +14,19 @@ const IS_PROD = process.env.NODE_ENV === 'production';
 type ValidToolId =
   | 'form-scholarship'
   | 'form-pdf-upload'
+  | 'form-autofill-assistant'
+  | 'biz-invoice'
+  | 'biz-proposal'
+  | 'biz-bug-report'
+  | 'biz-meeting-notes'
+  | 'biz-nda-explainer'
+  | 'biz-release-checklist'
+  | 'biz-prd'
+  | 'biz-support-reply'
+  | 'biz-hr-docs'
+  | 'biz-sop'
+  | 'biz-security-policy'
+  | 'biz-vendor-eval'
   | 'tool-image-to-pdf'
   | 'tool-pdf-merge'
   | 'tool-pdf-compress'
@@ -48,6 +61,19 @@ interface ProblemFinderResult {
 const VALID_TOOL_IDS = new Set<ValidToolId>([
   'form-scholarship',
   'form-pdf-upload',
+  'form-autofill-assistant',
+  'biz-invoice',
+  'biz-proposal',
+  'biz-bug-report',
+  'biz-meeting-notes',
+  'biz-nda-explainer',
+  'biz-release-checklist',
+  'biz-prd',
+  'biz-support-reply',
+  'biz-hr-docs',
+  'biz-sop',
+  'biz-security-policy',
+  'biz-vendor-eval',
   'tool-image-to-pdf',
   'tool-pdf-merge',
   'tool-pdf-compress',
@@ -93,6 +119,176 @@ function withTimeout<T>(promise: Promise<T>, ms = 12000): Promise<T> {
 
 function keywordRouteProblem(query: string, note?: string): ProblemFinderResult {
   const q = query.toLowerCase();
+
+  if (/\b(auto[- ]?fill|on my behalf|behalf of|fill.*for me|form assistant|solve.*form|fill out.*form|autofill)\b/.test(q)) {
+    return {
+      category: 'Smart Form Assistant',
+      tool: 'form-autofill-assistant',
+      title: 'Form Auto-Fill Assistant',
+      summary:
+        'Paste any form fields or upload a fillable PDF. Using your saved non-sensitive profile, Commonly drafts answers for you, flags sensitive fields to leave blank, and exports the filled copy.',
+      followUps: [],
+      matched: true,
+      mode: 'fallback',
+      note,
+    };
+  }
+
+  if (/\b(client invoice|tax invoice|gst invoice|make.*invoice|create.*invoice|billing invoice|freelance invoice)\b/.test(q)) {
+    return {
+      category: 'Business & Tech',
+      tool: 'biz-invoice',
+      title: 'Client Invoice Builder',
+      summary: 'Create itemized client invoices with tax, discount, multi-currency totals, live preview, and A4 PDF export.',
+      followUps: [],
+      matched: true,
+      mode: 'fallback',
+      note,
+    };
+  }
+
+  if (/\b(proposal|sow|statement of work|project scope|client pitch|quotation|estimate)\b/.test(q)) {
+    return {
+      category: 'Business & Tech',
+      tool: 'biz-proposal',
+      title: 'Proposal & SOW Builder',
+      summary: 'Turn a project brief into a structured client proposal or statement of work with deliverables, timeline, and A4 PDF export.',
+      followUps: [],
+      matched: true,
+      mode: 'fallback',
+      note,
+    };
+  }
+
+  if (/\b(bug report|qa ticket|incident|postmortem|root cause|issue report|crash report)\b/.test(q)) {
+    return {
+      category: 'Business & Tech',
+      tool: 'biz-bug-report',
+      title: 'Bug Report & Incident Postmortem',
+      summary: 'Standardize QA bug tickets or incident postmortems and copy as Markdown or download as A4 PDF.',
+      followUps: [],
+      matched: true,
+      mode: 'fallback',
+      note,
+    };
+  }
+
+  if (/\b(meeting notes|minutes|action items|mom|standup notes|transcript|summarize meeting)\b/.test(q)) {
+    return {
+      category: 'Business & Tech',
+      tool: 'biz-meeting-notes',
+      title: 'Meeting Notes & Action Items',
+      summary: 'Paste raw meeting notes to extract a clear summary, decisions, action items, and open questions.',
+      followUps: [],
+      matched: true,
+      mode: 'fallback',
+      note,
+    };
+  }
+
+  if (/\b(nda|contract|agreement|msa|sla|clause|non[- ]?disclosure|terms review)\b/.test(q)) {
+    return {
+      category: 'Business & Tech',
+      tool: 'biz-nda-explainer',
+      title: 'NDA & Contract Explainer',
+      summary: 'Break down legal clauses from an NDA, freelance agreement, or SLA into plain everyday language.',
+      followUps: [],
+      matched: true,
+      mode: 'fallback',
+      note,
+    };
+  }
+
+  if (/\b(release checklist|launch checklist|deployment checklist|ship checklist|qa checklist|go live)\b/.test(q)) {
+    return {
+      category: 'Business & Tech',
+      tool: 'biz-release-checklist',
+      title: 'Software Release Checklist',
+      summary: 'Interactive pre-launch checklist covering QA, security, backups, monitoring, docs, and rollback steps.',
+      followUps: [],
+      matched: true,
+      mode: 'fallback',
+      note,
+    };
+  }
+
+  if (/\b(prd|product spec|api spec|feature spec|requirements doc|user stor|technical spec|architecture brief)\b/.test(q)) {
+    return {
+      category: 'Business & Tech',
+      tool: 'biz-prd',
+      title: 'PRD & API Spec Brief',
+      summary: 'Convert a rough feature idea into a structured Product Requirements Document with user stories, acceptance criteria, API notes, and edge cases.',
+      followUps: [],
+      matched: true,
+      mode: 'fallback',
+      note,
+    };
+  }
+
+  if (/\b(support reply|customer reply|escalation|angry customer|sla breach|outage update|client apology|ticket reply|refund reply)\b/.test(q)) {
+    return {
+      category: 'Business & Tech',
+      tool: 'biz-support-reply',
+      title: 'Support & Escalation Reply',
+      summary: 'Draft calm, clear responses for customer complaints, delays, billing disputes, or outage updates.',
+      followUps: [],
+      matched: true,
+      mode: 'fallback',
+      note,
+    };
+  }
+
+  if (/\b(job description|jd\b|offer letter|hiring|experience letter|internship certificate|relieving letter|onboarding letter|hr doc)\b/.test(q)) {
+    return {
+      category: 'Business & Tech',
+      tool: 'biz-hr-docs',
+      title: 'Hiring & HR Document Pack',
+      summary: 'Create job descriptions, offer letters, internship certificates, and experience letters for any company role.',
+      followUps: [],
+      matched: true,
+      mode: 'fallback',
+      note,
+    };
+  }
+
+  if (/\b(sop\b|standard operating procedure|runbook|playbook|process doc|workflow doc|onboarding guide|company policy doc)\b/.test(q)) {
+    return {
+      category: 'Business & Tech',
+      tool: 'biz-sop',
+      title: 'SOP & Process Builder',
+      summary: 'Document repeatable company processes with owner, prerequisites, numbered steps, quality checks, and escalation path.',
+      followUps: [],
+      matched: true,
+      mode: 'fallback',
+      note,
+    };
+  }
+
+  if (/\b(security policy|incident response|privacy policy|acceptable use|data protection|compliance|security plan|gdpr|dpdp)\b/.test(q)) {
+    return {
+      category: 'Business & Tech',
+      tool: 'biz-security-policy',
+      title: 'Security & Privacy Policy Kit',
+      summary: 'Draft baseline security incident plans, employee acceptable use notes, or privacy summaries (guidance only).',
+      followUps: [],
+      matched: true,
+      mode: 'fallback',
+      note,
+    };
+  }
+
+  if (/\b(vendor|supplier|compare saas|compare tools|procurement|evaluate software|decision matrix|build vs buy)\b/.test(q)) {
+    return {
+      category: 'Business & Tech',
+      tool: 'biz-vendor-eval',
+      title: 'Vendor & Cost Comparison Matrix',
+      summary: 'Score SaaS tools, cloud providers, or suppliers side-by-side across cost, security, reliability, and support.',
+      followUps: [],
+      matched: true,
+      mode: 'fallback',
+      note,
+    };
+  }
 
   if (/\b(scholarship|stipend|fellowship|tuition aid|fee waiver|nsp)\b/.test(q)) {
     return {
@@ -416,6 +612,19 @@ Classify the user's request into ONLY ONE of these exact working tools. Never in
 Available tools:
 - "form-scholarship": Scholarship application letter (guided 10-step builder with A4 PDF export).
 - "form-pdf-upload": Upload & fill a blank fillable PDF form with plain-language field help.
+- "form-autofill-assistant": Auto-fill forms on the user's behalf from their non-sensitive saved profile (pasted fields or fillable PDF), flagging sensitive fields to keep blank.
+- "biz-invoice": Client / GST / tax invoice builder with A4 PDF export.
+- "biz-proposal": Software project proposal & Statement of Work (SOW) generator.
+- "biz-bug-report": QA bug report & incident postmortem builder (Markdown / PDF).
+- "biz-meeting-notes": Turn raw meeting notes into summary, decisions, and action items.
+- "biz-nda-explainer": Plain-language explainer for NDA, SLA, or contract clauses.
+- "biz-release-checklist": Interactive software launch & deployment checklist.
+- "biz-prd": Product Requirements Document (PRD) & API specification brief builder.
+- "biz-support-reply": Calm customer support, SLA breach, billing dispute, or outage update reply writer.
+- "biz-hr-docs": Hiring & HR document generator (job description, offer letter, internship/experience letter).
+- "biz-sop": Standard Operating Procedure (SOP) & team runbook builder.
+- "biz-security-policy": Baseline security incident response plan, acceptable use note, or privacy policy summary.
+- "biz-vendor-eval": Weighted vendor, SaaS, or supplier comparison decision matrix.
 - "tool-image-to-pdf": Convert JPG/PNG images into a PDF locally in the browser.
 - "tool-pdf-merge": Combine multiple PDF files in the browser.
 - "tool-pdf-compress": Optimize/compress a PDF file in the browser.
@@ -448,6 +657,19 @@ Return up to 2 short, practical follow-up questions only if helpful to pre-fill 
                 enum: [
                   'form-scholarship',
                   'form-pdf-upload',
+                  'form-autofill-assistant',
+                  'biz-invoice',
+                  'biz-proposal',
+                  'biz-bug-report',
+                  'biz-meeting-notes',
+                  'biz-nda-explainer',
+                  'biz-release-checklist',
+                  'biz-prd',
+                  'biz-support-reply',
+                  'biz-hr-docs',
+                  'biz-sop',
+                  'biz-security-policy',
+                  'biz-vendor-eval',
                   'tool-image-to-pdf',
                   'tool-pdf-merge',
                   'tool-pdf-compress',
@@ -685,6 +907,482 @@ Return up to 2 short, practical follow-up questions only if helpful to pre-fill 
     } catch {
       res.json(localExplainBill(text, 'AI explainer not configured — showing local text breakdown.'));
     }
+  });
+
+  // Sensitive field detector so credentials & government IDs are NEVER auto-filled
+  const SENSITIVE_FIELD_RE =
+    /\b(password|passcode|otp|pin|cvv|cvc|card\s*number|credit\s*card|debit\s*card|bank\s*account|ifsc|routing\s*number|aadhaar|aadhar|pan\s*number|ssn|social\s*security|passport\s*number|driver'?s?\s*licen[cs]e|secret|api\s*key|token|signature)\b/i;
+
+  interface AutoFillProfile {
+    fullName: string;
+    email: string;
+    phone: string;
+    dob: string;
+    city: string;
+    address: string;
+    organization: string;
+    roleOrCourse: string;
+    educationOrBackground: string;
+    bioOrPurpose: string;
+    websiteOrPortfolio: string;
+    taxOrGst: string;
+  }
+
+  function localAutoFillField(
+    fieldName: string,
+    profile: AutoFillProfile,
+    goalNote: string
+  ): { value: string; reason: string; status: 'filled' | 'needs_review' | 'sensitive' } {
+    if (SENSITIVE_FIELD_RE.test(fieldName)) {
+      return {
+        value: '',
+        reason: 'Sensitive field detected. Leave blank here and enter it directly only on the official portal.',
+        status: 'sensitive',
+      };
+    }
+
+    const f = fieldName.toLowerCase();
+    const today = new Date().toISOString().slice(0, 10);
+
+    if (/\b(full\s*name|applicant\s*name|student\s*name|candidate|contact\s*name|your\s*name|name)\b/.test(f) && !/\b(company|school|college|university|institution|project|scholarship|course|manager|father|mother|parent)\b/.test(f)) {
+      return profile.fullName
+        ? { value: profile.fullName, reason: 'Matched from your saved Full Name.', status: 'filled' }
+        : { value: '', reason: 'Add your Full Name to your profile to auto-fill.', status: 'needs_review' };
+    }
+    if (/\b(first\s*name|given\s*name)\b/.test(f)) {
+      const first = profile.fullName.split(/\s+/)[0] || '';
+      return first
+        ? { value: first, reason: 'Extracted first name from your profile.', status: 'filled' }
+        : { value: '', reason: 'Add your Full Name to your profile.', status: 'needs_review' };
+    }
+    if (/\b(last\s*name|surname|family\s*name)\b/.test(f)) {
+      const parts = profile.fullName.split(/\s+/);
+      const last = parts.length > 1 ? parts.slice(1).join(' ') : '';
+      return last
+        ? { value: last, reason: 'Extracted last name from your profile.', status: 'filled' }
+        : { value: '', reason: 'Add your last name in your profile.', status: 'needs_review' };
+    }
+    if (/\b(e-?mail|mail\s*id)\b/.test(f)) {
+      return profile.email
+        ? { value: profile.email, reason: 'Matched from your saved Email.', status: 'filled' }
+        : { value: '', reason: 'Add your Email in your profile.', status: 'needs_review' };
+    }
+    if (/\b(phone|mobile|contact\s*number|tel|whatsapp|cell)\b/.test(f)) {
+      return profile.phone
+        ? { value: profile.phone, reason: 'Matched from your saved Phone.', status: 'filled' }
+        : { value: '', reason: 'Add your Phone number in your profile.', status: 'needs_review' };
+    }
+    if (/\b(dob|date\s*of\s*birth|birth\s*date|birthday)\b/.test(f)) {
+      return profile.dob
+        ? { value: profile.dob, reason: 'Matched from your saved Date of Birth.', status: 'filled' }
+        : { value: '', reason: 'Enter your date of birth.', status: 'needs_review' };
+    }
+    if (/\b(address|street|mailing|residence|location)\b/.test(f)) {
+      const val = [profile.address, profile.city].filter(Boolean).join(', ');
+      return val
+        ? { value: val, reason: 'Combined from your saved Address and City.', status: 'filled' }
+        : { value: '', reason: 'Add your address or city in your profile.', status: 'needs_review' };
+    }
+    if (/\b(city|town|district|state)\b/.test(f)) {
+      return profile.city
+        ? { value: profile.city, reason: 'Matched from your saved City.', status: 'filled' }
+        : { value: '', reason: 'Add your city in your profile.', status: 'needs_review' };
+    }
+    if (/\b(company|organisation|organization|employer|vendor|agency|college|school|university|institution)\b/.test(f)) {
+      return profile.organization
+        ? { value: profile.organization, reason: 'Matched from your saved Organization / College.', status: 'filled' }
+        : { value: '', reason: 'Add your company or college name.', status: 'needs_review' };
+    }
+    if (/\b(role|title|designation|position|course|program|degree|year|branch|department)\b/.test(f)) {
+      return profile.roleOrCourse
+        ? { value: profile.roleOrCourse, reason: 'Matched from your saved Role / Course.', status: 'filled' }
+        : { value: '', reason: 'Add your role or course.', status: 'needs_review' };
+    }
+    if (/\b(education|qualification|academic|background|degree|gpa|cgpa|experience|skills)\b/.test(f)) {
+      return profile.educationOrBackground
+        ? { value: profile.educationOrBackground, reason: 'Matched from your saved Background summary.', status: 'filled' }
+        : { value: '', reason: 'Add your education or experience summary.', status: 'needs_review' };
+    }
+    if (/\b(website|portfolio|linkedin|github|url|link)\b/.test(f)) {
+      return profile.websiteOrPortfolio
+        ? { value: profile.websiteOrPortfolio, reason: 'Matched from your saved Portfolio / Website.', status: 'filled' }
+        : { value: '', reason: 'Optional — add a portfolio or company URL.', status: 'needs_review' };
+    }
+    if (/\b(gst|gstin|tax\s*id|ein|vat|business\s*reg)\b/.test(f)) {
+      return profile.taxOrGst
+        ? { value: profile.taxOrGst, reason: 'Matched from your saved Business Tax / GST label.', status: 'filled' }
+        : { value: '', reason: 'Enter your official business tax/GST ID only when required.', status: 'needs_review' };
+    }
+    if (/\b(date|today|submission\s*date)\b/.test(f)) {
+      return { value: today, reason: "Filled with today's date (YYYY-MM-DD).", status: 'filled' };
+    }
+    if (/\b(reason|purpose|statement|bio|about|summary|description|message|cover|why|goal|objective|notes|comments|details)\b/.test(f)) {
+      const drafted = goalNote || profile.bioOrPurpose;
+      return drafted
+        ? {
+            value: drafted,
+            reason: goalNote
+              ? 'Drafted from your form goal note. Please review before submitting.'
+              : 'Drafted from your saved Bio / Purpose. Please review.',
+            status: 'needs_review',
+          }
+        : { value: '', reason: 'Add a short goal note above so we can draft this answer.', status: 'needs_review' };
+    }
+    if (/\b(subject|topic|title)\b/.test(f) && goalNote) {
+      return {
+        value: goalNote.slice(0, 120),
+        reason: 'Suggested from your form goal note.',
+        status: 'needs_review',
+      };
+    }
+
+    return {
+      value: '',
+      reason: 'Could not match this field automatically — please fill it in manually.',
+      status: 'needs_review',
+    };
+  }
+
+  app.post('/api/auto-fill-form', async (req, res) => {
+    const rawFields = req.body?.fields;
+    if (!Array.isArray(rawFields) || rawFields.length === 0) {
+      res.status(400).json({ error: 'Please provide at least one form field to auto-fill.' });
+      return;
+    }
+
+    const fields = rawFields
+      .slice(0, 60)
+      .map((f: unknown) => {
+        if (typeof f === 'string') return sanitizeText(f, 160);
+        if (f && typeof f === 'object' && 'name' in f) {
+          return sanitizeText((f as { name?: unknown }).name, 160);
+        }
+        return '';
+      })
+      .filter(Boolean);
+
+    if (fields.length === 0) {
+      res.status(400).json({ error: 'No valid form field labels were found.' });
+      return;
+    }
+
+    const p = (req.body?.profile ?? {}) as Record<string, unknown>;
+    const profile: AutoFillProfile = {
+      fullName: sanitizeText(p.fullName, 120),
+      email: sanitizeText(p.email, 160),
+      phone: sanitizeText(p.phone, 40),
+      dob: sanitizeText(p.dob, 30),
+      city: sanitizeText(p.city, 100),
+      address: sanitizeText(p.address, 260),
+      organization: sanitizeText(p.organization, 160),
+      roleOrCourse: sanitizeText(p.roleOrCourse, 140),
+      educationOrBackground: sanitizeText(p.educationOrBackground, 500),
+      bioOrPurpose: sanitizeText(p.bioOrPurpose, 800),
+      websiteOrPortfolio: sanitizeText(p.websiteOrPortfolio, 200),
+      taxOrGst: sanitizeText(p.taxOrGst, 60),
+    };
+    const goalNote = sanitizeText(req.body?.goalNote, 800);
+
+    // Always pre-flag sensitive fields server-side so they are NEVER sent to AI or filled
+    const safeFields = fields.filter((name) => !SENSITIVE_FIELD_RE.test(name));
+    const localMap = new Map<string, { value: string; reason: string; status: 'filled' | 'needs_review' | 'sensitive' }>();
+    for (const name of fields) {
+      localMap.set(name, localAutoFillField(name, profile, goalNote));
+    }
+
+    const ai = getGeminiClient();
+    if (!ai || safeFields.length === 0) {
+      res.json({
+        mode: 'fallback',
+        note: ai
+          ? 'Sensitive fields were kept blank for your safety.'
+          : 'Auto-filled locally using your saved profile and form goal.',
+        results: fields.map((name) => ({ name, ...(localMap.get(name)!) })),
+      });
+      return;
+    }
+
+    try {
+      const interaction = await withTimeout(
+        ai.interactions.create({
+          model: 'gemini-helium',
+          input: JSON.stringify({
+            formFields: safeFields,
+            userProfile: profile,
+            goalNote,
+            today: new Date().toISOString().slice(0, 10),
+          }),
+          system_instruction:
+            'You are COMMONLY Form Auto-Fill Assistant. Draft accurate, concise answers to formFields strictly from userProfile and goalNote. NEVER invent facts, IDs, grades, salaries, dates, or legal claims that are not supported by userProfile or goalNote; if unknown, return empty value "" and status "needs_review" with a short plain-English reason. NEVER populate passwords, OTPs, PINs, card numbers, bank accounts, Aadhaar, PAN, SSN, or passport numbers (set status "sensitive" and value ""). Mark drafted prose answers (bio, purpose, message, reason) as "needs_review" so the user reviews them before submitting. Return one entry per field in formFields.',
+          generation_config: { thinking_level: 'low' },
+          store: false,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: {
+              type: 'object',
+              properties: {
+                results: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      name: { type: 'string' },
+                      value: { type: 'string' },
+                      reason: { type: 'string' },
+                      status: { type: 'string', enum: ['filled', 'needs_review', 'sensitive'] },
+                    },
+                    required: ['name', 'value', 'reason', 'status'],
+                  },
+                },
+              },
+              required: ['results'],
+            },
+          },
+        })
+      );
+
+      const parsed = JSON.parse(interaction.output_text?.trim() || '{}') as {
+        results?: Array<{ name: string; value: string; reason: string; status: 'filled' | 'needs_review' | 'sensitive' }>;
+      };
+
+      const aiMap = new Map<string, { value: string; reason: string; status: 'filled' | 'needs_review' | 'sensitive' }>();
+      for (const item of parsed.results ?? []) {
+        if (!item?.name) continue;
+        if (SENSITIVE_FIELD_RE.test(item.name) || item.status === 'sensitive') {
+          aiMap.set(item.name, {
+            value: '',
+            reason: 'Sensitive field detected. Leave blank here and enter it directly on the official portal.',
+            status: 'sensitive',
+          });
+        } else {
+          aiMap.set(item.name, {
+            value: sanitizeText(item.value, 1500),
+            reason: sanitizeText(item.reason, 220) || 'Drafted from your profile.',
+            status: item.status === 'filled' && item.value ? 'filled' : 'needs_review',
+          });
+        }
+      }
+
+      res.json({
+        mode: 'ai',
+        results: fields.map((name) => ({
+          name,
+          ...(SENSITIVE_FIELD_RE.test(name) ? localMap.get(name)! : aiMap.get(name) ?? localMap.get(name)!),
+        })),
+      });
+    } catch {
+      res.json({
+        mode: 'fallback',
+        note: 'Auto-filled locally using your saved profile and form goal.',
+        results: fields.map((name) => ({ name, ...(localMap.get(name)!) })),
+      });
+    }
+  });
+
+  function localMeetingNotesExtract(text: string) {
+    const lines = text
+      .split(/\r?\n/)
+      .map((l) => l.replace(/^[-*•\d.)\s]+/, '').trim())
+      .filter(Boolean);
+
+    const actionItems = lines.filter((l) =>
+      /\b(todo|action|will|needs? to|follow up|assign|due|by (mon|tue|wed|thu|fri|sat|sun|tomorrow|next)|deadline|owner|fix|ship|send|prepare|review)\b/i.test(l)
+    );
+    const decisions = lines.filter((l) =>
+      /\b(decided|agreed|approved|confirmed|ship|launch|go with|finalized|chosen)\b/i.test(l)
+    );
+    const openQuestions = lines.filter((l) => l.includes('?') || /\b(tbd|open question|unclear|pending|confirm)\b/i.test(l));
+
+    return {
+      summary: lines.slice(0, 3).join(' ').slice(0, 420) || 'Notes parsed into sections below.',
+      decisions: decisions.length > 0 ? decisions.slice(0, 8) : ['Review the notes below to confirm final decisions.'],
+      actionItems: actionItems.length > 0 ? actionItems.slice(0, 10) : lines.slice(0, 5),
+      openQuestions: openQuestions.length > 0 ? openQuestions.slice(0, 6) : [],
+    };
+  }
+
+  function localNdaExplain(text: string) {
+    const lower = text.toLowerCase();
+    const obligations: string[] = [];
+    const watchOuts: string[] = [];
+
+    if (/confidential|non[- ]?disclosure/.test(lower)) {
+      obligations.push('Both or specified parties must keep shared non-public information private and use it only for the agreed purpose.');
+    }
+    if (/ip|intellectual property|work product|ownership|assign/.test(lower)) {
+      obligations.push('Check who owns code, designs, and deliverables created during the project.');
+      watchOuts.push('IP assignment wording may transfer ownership of reusable templates or background libraries unless excluded.');
+    }
+    if (/terminat|cancel|notice/.test(lower)) {
+      obligations.push('Review the written notice period required before either side can end the agreement.');
+    }
+    if (/indemnif|liability|damages/.test(lower)) {
+      watchOuts.push('Look for liability caps — uncapped indemnity can expose a small software team to high financial risk.');
+    }
+    if (/non[- ]?compete|non[- ]?solicit|exclusiv/.test(lower)) {
+      watchOuts.push('Exclusivity or non-compete clauses may restrict working with similar clients or industries.');
+    }
+    if (/payment|invoice|net\s*\d+|fee/.test(lower)) {
+      obligations.push('Confirm payment milestones, invoice due window (e.g., Net 15 / Net 30), and late-fee terms.');
+    }
+
+    const durations = text.match(/\b\d+\s*(?:days?|months?|years?)\b/gi) ?? [];
+    if (durations.length > 0) {
+      obligations.push(`Timeframes mentioned in the text: ${Array.from(new Set(durations)).slice(0, 6).join(', ')}.`);
+    }
+
+    return {
+      summary: `Scanned ${text.split(/\s+/).length} words of contract text for everyday obligations, deadlines, and clauses worth double-checking.`,
+      obligations:
+        obligations.length > 0
+          ? obligations
+          : ['Double-check who is bound by the clause, what action is required, and how long it applies.'],
+      watchOuts:
+        watchOuts.length > 0
+          ? watchOuts
+          : ['Confirm exact definitions, survival period after termination, and governing law/jurisdiction.'],
+      disclaimer: 'Guidance only — not legal advice. Consult a qualified lawyer before signing.',
+    };
+  }
+
+  app.post('/api/company-draft', async (req, res) => {
+    const task = sanitizeText(req.body?.task, 40);
+    const input = sanitizeText(req.body?.input, 6000);
+    if (!input || input.length < 10) {
+      res.status(400).json({ error: 'Please enter a bit more detail (at least 10 characters).' });
+      return;
+    }
+
+    const ai = getGeminiClient();
+
+    if (task === 'meeting-notes') {
+      if (!ai) {
+        res.json({ mode: 'fallback', ...localMeetingNotesExtract(input) });
+        return;
+      }
+      try {
+        const interaction = await withTimeout(
+          ai.interactions.create({
+            model: 'gemini-helium',
+            input,
+            system_instruction:
+              'Extract a concise summary, concrete decisions made, clear action items (include owner/due date if mentioned), and open questions from raw software team or client meeting notes. Do not invent facts or owners.',
+            generation_config: { thinking_level: 'low' },
+            store: false,
+            response_format: {
+              type: 'text',
+              mime_type: 'application/json',
+              schema: {
+                type: 'object',
+                properties: {
+                  summary: { type: 'string' },
+                  decisions: { type: 'array', items: { type: 'string' } },
+                  actionItems: { type: 'array', items: { type: 'string' } },
+                  openQuestions: { type: 'array', items: { type: 'string' } },
+                },
+                required: ['summary', 'decisions', 'actionItems', 'openQuestions'],
+              },
+            },
+          })
+        );
+        const parsed = JSON.parse(interaction.output_text?.trim() || '{}');
+        res.json({
+          mode: 'ai',
+          summary: sanitizeText(parsed.summary, 600),
+          decisions: Array.isArray(parsed.decisions) ? parsed.decisions.slice(0, 10).map((s: unknown) => sanitizeText(s, 240)).filter(Boolean) : [],
+          actionItems: Array.isArray(parsed.actionItems) ? parsed.actionItems.slice(0, 12).map((s: unknown) => sanitizeText(s, 260)).filter(Boolean) : [],
+          openQuestions: Array.isArray(parsed.openQuestions) ? parsed.openQuestions.slice(0, 8).map((s: unknown) => sanitizeText(s, 240)).filter(Boolean) : [],
+        });
+      } catch {
+        res.json({ mode: 'fallback', ...localMeetingNotesExtract(input) });
+      }
+      return;
+    }
+
+    if (task === 'nda-explainer') {
+      if (!ai) {
+        res.json({ mode: 'fallback', ...localNdaExplain(input) });
+        return;
+      }
+      try {
+        const interaction = await withTimeout(
+          ai.interactions.create({
+            model: 'gemini-helium',
+            input,
+            system_instruction:
+              'Explain the pasted NDA, SLA, freelance contract, or MSA clause in calm, plain everyday English for a software founder or student. List key obligations/deadlines and practical watch-outs. Do not give legal advice; include a short guidance-only disclaimer.',
+            generation_config: { thinking_level: 'low' },
+            store: false,
+            response_format: {
+              type: 'text',
+              mime_type: 'application/json',
+              schema: {
+                type: 'object',
+                properties: {
+                  summary: { type: 'string' },
+                  obligations: { type: 'array', items: { type: 'string' } },
+                  watchOuts: { type: 'array', items: { type: 'string' } },
+                  disclaimer: { type: 'string' },
+                },
+                required: ['summary', 'obligations', 'watchOuts', 'disclaimer'],
+              },
+            },
+          })
+        );
+        const parsed = JSON.parse(interaction.output_text?.trim() || '{}');
+        res.json({
+          mode: 'ai',
+          summary: sanitizeText(parsed.summary, 600),
+          obligations: Array.isArray(parsed.obligations) ? parsed.obligations.slice(0, 10).map((s: unknown) => sanitizeText(s, 260)).filter(Boolean) : [],
+          watchOuts: Array.isArray(parsed.watchOuts) ? parsed.watchOuts.slice(0, 8).map((s: unknown) => sanitizeText(s, 260)).filter(Boolean) : [],
+          disclaimer: sanitizeText(parsed.disclaimer, 200) || 'Guidance only — not legal advice.',
+        });
+      } catch {
+        res.json({ mode: 'fallback', ...localNdaExplain(input) });
+      }
+      return;
+    }
+
+    const textDraftPrompts: Record<string, string> = {
+      proposal:
+        'Polish the provided software project brief into a clean, realistic, plain-English Statement of Work / Proposal body (plain text, no markdown stars). Include Objective, Scope of Work, Deliverables, Timeline, Out of Scope, and Acceptance Criteria. Never invent pricing or metrics not present in the input.',
+      prd:
+        'Turn the provided feature or product notes into a crisp, practical Product Requirements Document (PRD) in plain text (no markdown stars or hashtags). Include Problem Statement, Target Users, User Stories, Functional & API Notes, Edge Cases, Acceptance Criteria, and Success Metrics to track. Do not invent fake numbers or guarantees.',
+      'support-reply':
+        'Rewrite the provided customer support issue into a calm, empathetic, clear, and professional email reply in plain text (no markdown). Acknowledge the frustration without blaming the customer, state only the facts provided, explain clear next steps and timelines, and keep placeholders in brackets if details are missing. Never promise refunds or legal commitments not stated in the input.',
+      'hr-docs':
+        'Polish the provided HR draft (job description, offer letter, internship certificate, or experience letter) into clean, fair, professional plain text suitable for A4 PDF export (no markdown stars). Preserve exact role, dates, company name, and compensation; use bracketed placeholders for missing fields. Do not invent company policies.',
+      sop:
+        'Structure the provided rough workflow notes into a clear Standard Operating Procedure (SOP) in plain text (no markdown stars). Include Purpose, Owner & Audience, Prerequisites, Numbered Steps, Quality Check, and Escalation Path. Keep language simple and actionable for new team members.',
+      'security-policy':
+        'Polish the provided company security or privacy draft into a clear, plain-language internal baseline document in plain text (no markdown stars). Include Scope, Core Responsibilities, Practical Safeguards, Incident Escalation Steps, and a brief note that this is a starter template for internal review and not legal or certification advice.',
+    };
+
+    const promptInstruction = textDraftPrompts[task];
+    if (promptInstruction) {
+      if (!ai) {
+        res.json({ mode: 'fallback', draft: input });
+        return;
+      }
+      try {
+        const interaction = await withTimeout(
+          ai.interactions.create({
+            model: 'gemini-helium',
+            input,
+            system_instruction: promptInstruction,
+            generation_config: { thinking_level: 'low' },
+            store: false,
+          })
+        );
+        res.json({ mode: 'ai', draft: sanitizeText(interaction.output_text, 4500) || input });
+      } catch {
+        res.json({ mode: 'fallback', draft: input });
+      }
+      return;
+    }
+
+    res.status(400).json({ error: 'Unsupported draft task.' });
   });
 
   if (!IS_PROD) {

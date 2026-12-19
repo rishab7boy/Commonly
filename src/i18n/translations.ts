@@ -12,6 +12,7 @@ export interface Translations {
     calculators: string;
     documents: string;
     tools: string;
+    workspace: string;
     everydayHelp: string;
     about: string;
     privacy: string;
@@ -47,7 +48,7 @@ export interface Translations {
       title: string;
       description: string;
       actionLabel: string;
-      route: '/forms' | '/calculators' | '/tools' | '/documents' | '/everyday-help';
+      route: '/forms' | '/calculators' | '/tools' | '/documents' | '/workspace' | '/everyday-help';
       tab?: string;
     }>;
     howItWorksTitle: string;
@@ -78,11 +79,12 @@ const en: Translations = {
   },
   nav: {
     home: 'Home',
-    forms: 'Form Assistant',
+    forms: 'Forms',
     calculators: 'Calculators',
     documents: 'Documents',
     tools: 'Tools',
-    everydayHelp: 'Everyday Help',
+    workspace: 'Business',
+    everydayHelp: 'Help',
     about: 'About',
     privacy: 'Privacy',
     terms: 'Terms',
@@ -115,38 +117,60 @@ const en: Translations = {
     emptyError: 'Please describe what you need help with before continuing.',
     chipsLabel: 'Common requests',
     chips: [
-      'I need help filling out a scholarship form.',
-      'I want 9 CGPA, how much SGPA do I need?',
-      'I want to turn an image into a PDF.',
-      'Help me write an application letter.',
-      'I need to prepare a resume for an internship.',
-      'Attendance 75% calculator',
+      'Auto-fill a form on my behalf',
+      'Write a PRD and API spec brief',
+      'Draft a calm customer outage update',
+      'Create a client invoice with GST',
+      'Compare SaaS vendors side by side',
+      'Create a job description or offer letter',
     ],
     tickerLabel: 'Everyday tasks supported',
     tickerItems: [
-      'Scholarship application letter',
-      'SGPA & CGPA calculator',
-      'Target CGPA planner',
-      '75% attendance tracker',
-      'Exam countdown & study plan',
-      'Fillable PDF reader',
-      'Image to PDF in browser',
-      'Merge & compress PDFs',
-      'Application & cover letters',
-      'Internship resume builder',
-      'Document checklist builder',
-      'Complaint & bill explainer',
+      'Form Auto-Fill Assistant',
+      'PRD & API spec brief',
+      'Support & escalation replies',
+      'Hiring & HR document pack',
+      'SOP & team playbooks',
+      'Security & privacy policy kit',
+      'Vendor comparison matrix',
+      'Client invoice & GST builder',
+      'Project proposal & SOW',
+      'QA bug report & postmortem',
+      'Meeting notes to action items',
+      'NDA & contract explainer',
+      'Release & launch checklist',
+      'Image to PDF & PDF tools',
     ],
     popularTitle: 'Popular solutions',
     popularSubtitle: 'Open any working tool directly, or describe your task above.',
     popularCards: [
       {
+        id: 'form-autofill',
+        kicker: 'Auto-Fill Assistant',
+        title: 'Fill forms on your behalf',
+        description:
+          'Save non-sensitive details once in your browser to pre-fill pasted fields or fillable PDFs. Passwords, OTPs, and IDs stay blank.',
+        actionLabel: 'Open Auto-Fill Assistant',
+        route: '/forms',
+        tab: 'assistant',
+      },
+      {
+        id: 'software-workspace',
+        kicker: 'Business & Tech',
+        title: '12 company problem solvers',
+        description:
+          'Invoices, proposals, PRDs, bug reports, support replies, HR packs, SOPs, security plans, NDA reviews, and vendor scoring.',
+        actionLabel: 'Open Business Workspace',
+        route: '/workspace',
+        tab: 'invoice',
+      },
+      {
         id: 'scholarship-letter',
         kicker: 'Form Assistant',
-        title: 'Scholarship application letter',
+        title: 'Scholarship & PDF forms',
         description:
-          'Step-by-step guided builder with field checks, live preview, and A4 PDF export.',
-        actionLabel: 'Start guided form',
+          'Guided 10-step scholarship builder or upload a blank fillable PDF to read plain-language field help and download a filled copy.',
+        actionLabel: 'Open Forms',
         route: '/forms',
         tab: 'scholarship',
       },
@@ -161,16 +185,6 @@ const en: Translations = {
         tab: 'target',
       },
       {
-        id: 'upload-pdf',
-        kicker: 'Form Assistant',
-        title: 'Upload & fill a blank PDF',
-        description:
-          'Inspect fillable PDF fields in your browser, read plain-language explanations, and download a filled copy.',
-        actionLabel: 'Upload a PDF',
-        route: '/forms',
-        tab: 'upload',
-      },
-      {
         id: 'image-to-pdf',
         kicker: 'Browser Tools',
         title: 'Image to PDF & PDF tools',
@@ -182,23 +196,13 @@ const en: Translations = {
       },
       {
         id: 'letters-resume',
-        kicker: 'Documents',
-        title: 'Letters & internship resume',
+        kicker: 'Documents & Help',
+        title: 'Letters, resumes & complaints',
         description:
-          'Write formal application letters, cover letters, or an editable resume and download as A4 PDF.',
+          'Write formal application letters, resumes, refund/warranty drafts, or break down confusing bills and notices.',
         actionLabel: 'Open Documents',
         route: '/documents',
         tab: 'resume',
-      },
-      {
-        id: 'complaint-bill',
-        kicker: 'Everyday Help',
-        title: 'Complaints & bill explainer',
-        description:
-          'Draft refund or warranty letters and break down confusing utility bills or fee notices.',
-        actionLabel: 'Open Everyday Help',
-        route: '/everyday-help',
-        tab: 'complaint',
       },
     ],
     howItWorksTitle: 'How it works',
@@ -206,27 +210,27 @@ const en: Translations = {
     steps: [
       {
         number: '01',
-        title: 'Describe',
+        title: 'Describe it.',
         description:
-          'Write what you are trying to complete in plain everyday words, or pick a tool directly.',
+          'Write what you need to finish in plain words—forms, invoices, proposals, bugs, or student tools.',
       },
       {
         number: '02',
-        title: 'Understand',
+        title: 'Follow the steps.',
         description:
-          'See what information is needed, plain-language field help, and any official portal links.',
+          'Move through clear guided fields or let the assistant map your saved non-sensitive details automatically.',
       },
       {
         number: '03',
-        title: 'Complete',
+        title: 'Review it.',
         description:
-          'Answer one clear step at a time with instant checks, or process images and PDFs locally.',
+          'Check every value, edit drafts inline, and confirm sensitive fields remain blank for you to enter personally.',
       },
       {
         number: '04',
-        title: 'Review and use',
+        title: 'Download it.',
         description:
-          'Inspect every detail in full preview, download your A4 PDF, and complete any official step yourself.',
+          'Export a clean A4 PDF, filled form, or Markdown ticket ready to share or submit on the official portal.',
       },
     ],
     trustTitle: 'Built for privacy and clarity',
@@ -264,11 +268,12 @@ const hi: Translations = {
   },
   nav: {
     home: 'होम',
-    forms: 'फ़ॉर्म सहायक',
+    forms: 'फ़ॉर्म',
     calculators: 'कैलकुलेटर',
     documents: 'दस्तावेज़',
     tools: 'टूल्स',
-    everydayHelp: 'रोज़मर्रा सहायता',
+    workspace: 'व्यवसाय',
+    everydayHelp: 'सहायता',
     about: 'हमारे बारे में',
     privacy: 'गोपनीयता',
     terms: 'शर्तें',
@@ -325,12 +330,32 @@ const hi: Translations = {
     popularSubtitle: 'सीधे किसी टूल को खोलें या ऊपर अपना काम लिखें।',
     popularCards: [
       {
+        id: 'form-autofill',
+        kicker: 'ऑटो-फ़िल सहायक',
+        title: 'आपकी ओर से फ़ॉर्म भरें',
+        description:
+          'गैर-संवेदनशील जानकारी ब्राउज़र में सहेजें और फ़ॉर्म फ़ील्ड या PDF अपने आप भरें। पासवर्ड, OTP और ID खाली रहते हैं।',
+        actionLabel: 'ऑटो-फ़िल सहायक खोलें',
+        route: '/forms',
+        tab: 'assistant',
+      },
+      {
+        id: 'software-workspace',
+        kicker: 'व्यवसाय और टेक',
+        title: '12 कंपनी समस्या समाधान टूल',
+        description:
+          'इनवॉइस, प्रस्ताव, PRD, बग रिपोर्ट, ग्राहक सहायता उत्तर, HR पैक, SOP, सुरक्षा नीति, NDA और वेंडर तुलना।',
+        actionLabel: 'व्यवसाय कार्यस्थल खोलें',
+        route: '/workspace',
+        tab: 'invoice',
+      },
+      {
         id: 'scholarship-letter',
         kicker: 'फ़ॉर्म सहायक',
-        title: 'छात्रवृत्ति आवेदन पत्र',
+        title: 'छात्रवृत्ति और PDF फ़ॉर्म',
         description:
-          'फ़ील्ड जाँच, लाइव प्रीव्यू और A4 PDF डाउनलोड के साथ 10-चरणीय मार्गदर्शित पत्र निर्माण।',
-        actionLabel: 'फ़ॉर्म शुरू करें',
+          '10-चरणीय मार्गदर्शित छात्रवृत्ति फ़ॉर्म या खाली PDF अपलोड कर सरल भाषा में समझें और भरा हुआ PDF डाउनलोड करें।',
+        actionLabel: 'फ़ॉर्म खोलें',
         route: '/forms',
         tab: 'scholarship',
       },
@@ -345,16 +370,6 @@ const hi: Translations = {
         tab: 'target',
       },
       {
-        id: 'upload-pdf',
-        kicker: 'फ़ॉर्म सहायक',
-        title: 'खाली PDF अपलोड करें और भरें',
-        description:
-          'ब्राउज़र में PDF फ़ील्ड पढ़ें, सरल भाषा में अर्थ समझें और भरा हुआ PDF डाउनलोड करें।',
-        actionLabel: 'PDF अपलोड करें',
-        route: '/forms',
-        tab: 'upload',
-      },
-      {
         id: 'image-to-pdf',
         kicker: 'ब्राउज़र टूल्स',
         title: 'छवि से PDF और PDF टूल्स',
@@ -366,23 +381,13 @@ const hi: Translations = {
       },
       {
         id: 'letters-resume',
-        kicker: 'दस्तावेज़',
-        title: 'पत्र और इंटर्नशिप रिज्यूमे',
+        kicker: 'दस्तावेज़ और सहायता',
+        title: 'पत्र, रिज्यूमे और शिकायतें',
         description:
-          'आवेदन पत्र, कवर लेटर या संपादन योग्य रिज्यूमे लिखें और A4 PDF डाउनलोड करें।',
+          'आवेदन पत्र, रिज्यूमे, रिफ़ंड या वारंटी पत्र तैयार करें और कठिन बिल या नोटिस को सरल भाषा में समझें।',
         actionLabel: 'दस्तावेज़ खोलें',
         route: '/documents',
         tab: 'resume',
-      },
-      {
-        id: 'complaint-bill',
-        kicker: 'रोज़मर्रा सहायता',
-        title: 'शिकायत पत्र और बिल व्याख्या',
-        description:
-          'रिफ़ंड या वारंटी पत्र तैयार करें और कठिन बिल या नोटिस को सरल भाषा में समझें।',
-        actionLabel: 'सहायता खोलें',
-        route: '/everyday-help',
-        tab: 'complaint',
       },
     ],
     howItWorksTitle: 'यह कैसे काम करता है',

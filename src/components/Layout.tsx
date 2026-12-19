@@ -31,6 +31,7 @@ export function Layout({
   const navItems: Array<{ route: AppRoute; label: string }> = [
     { route: '/', label: t.nav.home },
     { route: '/forms', label: t.nav.forms },
+    { route: '/workspace', label: t.nav.workspace },
     { route: '/calculators', label: t.nav.calculators },
     { route: '/documents', label: t.nav.documents },
     { route: '/tools', label: t.nav.tools },
@@ -38,6 +39,7 @@ export function Layout({
   ];
 
   const footerLinks: Array<{ route: AppRoute; label: string }> = [
+    { route: '/intro', label: 'Intro Video (42s)' },
     { route: '/about', label: t.nav.about },
     { route: '/privacy', label: t.nav.privacy },
     { route: '/terms', label: t.nav.terms },

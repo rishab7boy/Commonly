@@ -9,15 +9,20 @@ import { EverydayHelpPage } from './pages/EverydayHelpPage';
 import { FormsPage } from './pages/FormsPage';
 import { HomePage } from './pages/HomePage';
 import { AboutPage, ContactPage, PrivacyPage, TermsPage } from './pages/InfoPages';
+import { IntroVideoPage } from './pages/IntroVideoPage';
 import { ResultsPage } from './pages/ResultsPage';
 import { ToolsPage } from './pages/ToolsPage';
+import { WorkspacePage } from './pages/WorkspacePage';
 import { localRouteProblem, resolveProblem } from './utils/problemRouter';
 import type { AppRoute, Language, ProblemFinderResponse, SearchMode } from './types/commonly';
 
 const VALID_ROUTES = new Set<AppRoute>([
   '/',
+  '/home',
+  '/intro',
   '/results',
   '/forms',
+  '/workspace',
   '/calculators',
   '/documents',
   '/tools',
@@ -167,10 +172,19 @@ export default function App() {
     }
   };
 
+  if (route === '/intro') {
+    return (
+      <>
+        <IntroVideoPage onOpenWebsite={() => navigate('/')} />
+        <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+      </>
+    );
+  }
+
   return (
     <>
       <Layout
-        currentRoute={route}
+        currentRoute={route === '/home' ? '/' : route}
         onNavigate={(r) => navigate(r)}
         language={language}
         onToggleLanguage={() => setLanguage((prev) => (prev === 'en' ? 'hi' : 'en'))}
@@ -178,7 +192,7 @@ export default function App() {
         onToggleTheme={() => setTheme((prev) => (prev === 'light' ? 'dark' : 'light'))}
         onOpenCommandPalette={() => setCommandOpen(true)}
       >
-        {route === '/' && (
+        {(route === '/' || route === '/home') && (
           <HomePage
             language={language}
             onSearchProblem={handleSearchProblem}
@@ -204,6 +218,8 @@ export default function App() {
             onOpenDocuments={() => navigate('/documents', 'application')}
           />
         )}
+
+        {route === '/workspace' && <WorkspacePage initialTab={activeTab} />}
 
         {route === '/calculators' && (
           <CalculatorsPage

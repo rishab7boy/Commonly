@@ -4,6 +4,7 @@ import { FORM_CATEGORIES, FORM_LIBRARY } from '../data/forms';
 import type { FormCategory, TypedFormDefinition } from '../types/commonly';
 import { ScholarshipWorkflow } from '../components/ScholarshipWorkflow';
 import { UploadPdfWorkflow } from '../components/UploadPdfWorkflow';
+import { FormAutoFillAssistant } from '../components/FormAutoFillAssistant';
 
 interface FormsPageProps {
   initialTab?: string;
@@ -12,8 +13,8 @@ interface FormsPageProps {
 }
 
 export function FormsPage({ initialTab, prefill, onOpenDocuments }: FormsPageProps) {
-  const [mode, setMode] = useState<'library' | 'upload'>(() =>
-    initialTab === 'upload' ? 'upload' : 'library'
+  const [mode, setMode] = useState<'assistant' | 'library' | 'upload'>(() =>
+    initialTab === 'upload' ? 'upload' : initialTab === 'assistant' ? 'assistant' : 'library'
   );
   const [selectedCategory, setSelectedCategory] = useState<'All' | FormCategory>('All');
   const [activeForm, setActiveForm] = useState<TypedFormDefinition | null>(() =>
@@ -25,6 +26,9 @@ export function FormsPage({ initialTab, prefill, onOpenDocuments }: FormsPagePro
   useEffect(() => {
     if (initialTab === 'upload') {
       setMode('upload');
+      setActiveForm(null);
+    } else if (initialTab === 'assistant') {
+      setMode('assistant');
       setActiveForm(null);
     } else if (initialTab === 'scholarship') {
       setMode('library');
@@ -41,13 +45,13 @@ export function FormsPage({ initialTab, prefill, onOpenDocuments }: FormsPagePro
     <div className="animate-fade-up mx-auto max-w-6xl px-4 py-12 sm:px-6">
       <div className="max-w-3xl space-y-3">
         <p className="text-xs font-semibold tracking-wider text-neutral-500 dark:text-neutral-400">
-          SMART FORM ASSISTANT
+          Smart Form Assistant
         </p>
         <h1 className="text-3xl font-bold tracking-tight text-neutral-950 sm:text-4xl dark:text-white">
           Understand and complete forms step by step
         </h1>
         <p className="text-base text-neutral-600 dark:text-neutral-300">
-          Choose a guided form from our library or upload a blank fillable PDF to get plain-language field explanations.
+          Use the Auto-Fill Assistant to draft form answers on your behalf, pick a guided form, or upload a blank fillable PDF.
         </p>
       </div>
 
@@ -55,12 +59,26 @@ export function FormsPage({ initialTab, prefill, onOpenDocuments }: FormsPagePro
       <div className="mt-6 flex items-start gap-3 rounded-2xl border border-neutral-200 bg-neutral-50 p-4 text-sm text-neutral-800 dark:border-neutral-800 dark:bg-[#121212] dark:text-neutral-200">
         <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-neutral-950 dark:text-white" aria-hidden="true" />
         <p>
-          <strong>Your privacy stays protected:</strong> Commonly never asks for passwords, OTPs, PINs, or card details. Your answers remain in browser memory only and can be deleted at any time.
+          <strong>Your privacy stays protected:</strong> Commonly never asks for passwords, OTPs, PINs, or card details. Your answers remain in your browser and sensitive fields are always kept blank.
         </p>
       </div>
 
       {/* Mode Switch Tabs */}
       <div className="mt-8 flex flex-wrap gap-2 border-b border-neutral-200 pb-4 dark:border-neutral-800">
+        <button
+          type="button"
+          onClick={() => {
+            setMode('assistant');
+            setActiveForm(null);
+          }}
+          className={`min-h-[44px] rounded-xl px-4 py-2 text-sm font-medium whitespace-nowrap transition-colors ${
+            mode === 'assistant'
+              ? 'bg-neutral-950 text-white dark:bg-white dark:text-neutral-950'
+              : 'border border-neutral-200 text-neutral-700 hover:border-neutral-950 dark:border-neutral-800 dark:text-neutral-300 dark:hover:border-white'
+          }`}
+        >
+          Auto-Fill Assistant
+        </button>
         <button
           type="button"
           onClick={() => setMode('library')}
@@ -89,7 +107,9 @@ export function FormsPage({ initialTab, prefill, onOpenDocuments }: FormsPagePro
       </div>
 
       <div className="mt-8">
-        {mode === 'upload' ? (
+        {mode === 'assistant' ? (
+          <FormAutoFillAssistant />
+        ) : mode === 'upload' ? (
           <UploadPdfWorkflow onSwitchToManualLetter={onOpenDocuments} />
         ) : activeForm ? (
           <ScholarshipWorkflow

@@ -30,6 +30,17 @@ export const TOOL_DIRECTORY: ToolDirectoryEntry[] = [
     keywords: ['scholarship', 'stipend', 'fellowship', 'tuition', 'fee waiver', 'nsp', 'grant'],
   },
   {
+    id: 'form-autofill-assistant',
+    title: 'Form Auto-Fill Assistant',
+    category: 'Smart Form Assistant',
+    mode: 'form',
+    route: '/forms',
+    tab: 'assistant',
+    buttonLabel: 'Open Form Auto-Fill Assistant',
+    description: 'Fill forms on your behalf from a saved non-sensitive browser profile while keeping passwords, OTPs, and IDs blank.',
+    keywords: ['auto fill', 'autofill', 'fill on my behalf', 'fill form for me', 'form assistant', 'saved profile', 'fill application', 'auto-fill'],
+  },
+  {
     id: 'form-pdf-upload',
     title: 'Upload & fill a blank PDF form',
     category: 'Smart Form Assistant',
@@ -249,6 +260,138 @@ export const TOOL_DIRECTORY: ToolDirectoryEntry[] = [
     description: 'Paste a bill or fee notice for a plain-language breakdown of charges and dates.',
     keywords: ['bill', 'invoice', 'electricity', 'water bill', 'receipt', 'fee notice', 'challan', 'explain bill'],
   },
+  {
+    id: 'biz-invoice',
+    title: 'Client Invoice Builder',
+    category: 'Business & Software Teams',
+    mode: 'document',
+    route: '/workspace',
+    tab: 'invoice',
+    buttonLabel: 'Open Invoice Builder',
+    description: 'Create multi-currency client invoices with line items, GST/tax, discounts, live preview, and A4 PDF export.',
+    keywords: ['client invoice', 'gst invoice', 'tax invoice', 'billing', 'freelance invoice', 'software invoice', 'invoice generator'],
+  },
+  {
+    id: 'biz-proposal',
+    title: 'Proposal & SOW Generator',
+    category: 'Business & Software Teams',
+    mode: 'document',
+    route: '/workspace',
+    tab: 'proposal',
+    buttonLabel: 'Open Proposal & SOW Generator',
+    description: 'Turn a client brief into an editable project proposal and Statement of Work with A4 PDF export.',
+    keywords: ['proposal', 'sow', 'statement of work', 'project quote', 'scope of work', 'client pitch', 'quotation'],
+  },
+  {
+    id: 'biz-bug-report',
+    title: 'QA Bug Report & Incident Postmortem',
+    category: 'Business & Software Teams',
+    mode: 'document',
+    route: '/workspace',
+    tab: 'bug-report',
+    buttonLabel: 'Open Bug & Postmortem Builder',
+    description: 'Draft structured Markdown bug tickets and incident postmortems with copy and A4 PDF download.',
+    keywords: ['bug report', 'postmortem', 'incident report', 'qa ticket', 'jira ticket', 'outage report', 'root cause'],
+  },
+  {
+    id: 'biz-meeting-notes',
+    title: 'Meeting Notes → Action Items',
+    category: 'Business & Software Teams',
+    mode: 'tool',
+    route: '/workspace',
+    tab: 'meeting-notes',
+    buttonLabel: 'Open Meeting Notes Extractor',
+    description: 'Convert raw standup or client notes into summaries, decisions, action items, and open questions.',
+    keywords: ['meeting notes', 'action items', 'standup notes', 'minutes of meeting', 'mom', 'meeting summary'],
+  },
+  {
+    id: 'biz-nda-explainer',
+    title: 'NDA & Contract Clause Explainer',
+    category: 'Business & Software Teams',
+    mode: 'tool',
+    route: '/workspace',
+    tab: 'nda-explainer',
+    buttonLabel: 'Open NDA & Contract Explainer',
+    description: 'Get a plain-language breakdown of confidentiality, IP, SLA, or freelance agreement clauses.',
+    keywords: ['nda', 'contract', 'agreement', 'sla', 'clause', 'non-disclosure', 'ip ownership', 'terms review'],
+  },
+  {
+    id: 'biz-release-checklist',
+    title: 'Software Release & Launch Checklist',
+    category: 'Business & Software Teams',
+    mode: 'tool',
+    route: '/workspace',
+    tab: 'release-checklist',
+    buttonLabel: 'Open Release Checklist',
+    description: 'Interactive pre-launch checklist saved locally in your browser with Markdown copy support.',
+    keywords: ['release checklist', 'launch checklist', 'deployment checklist', 'go live', 'qa checklist', 'production deploy'],
+  },
+  {
+    id: 'biz-prd',
+    title: 'PRD & API Spec Brief',
+    category: 'Business & Software Teams',
+    mode: 'document',
+    route: '/workspace',
+    tab: 'prd',
+    buttonLabel: 'Open PRD & Spec Builder',
+    description: 'Turn feature notes into a structured PRD with user stories, API notes, edge cases, and acceptance criteria.',
+    keywords: ['prd', 'product spec', 'api spec', 'requirements doc', 'feature spec', 'user stories', 'technical spec'],
+  },
+  {
+    id: 'biz-support-reply',
+    title: 'Support & Escalation Reply',
+    category: 'Business & Software Teams',
+    mode: 'document',
+    route: '/workspace',
+    tab: 'support-reply',
+    buttonLabel: 'Open Support Reply Builder',
+    description: 'Draft calm customer replies for delays, outages, billing disputes, or escalated complaints.',
+    keywords: ['support reply', 'customer escalation', 'outage update', 'angry customer', 'sla breach', 'billing dispute', 'apology email'],
+  },
+  {
+    id: 'biz-hr-docs',
+    title: 'Hiring & HR Document Pack',
+    category: 'Business & Software Teams',
+    mode: 'document',
+    route: '/workspace',
+    tab: 'hr-docs',
+    buttonLabel: 'Open HR Document Pack',
+    description: 'Create job descriptions, offer letters, internship certificates, and experience letters as A4 PDF.',
+    keywords: ['job description', 'offer letter', 'hiring', 'experience letter', 'internship certificate', 'relieving letter', 'hr'],
+  },
+  {
+    id: 'biz-sop',
+    title: 'SOP & Process Builder',
+    category: 'Business & Software Teams',
+    mode: 'document',
+    route: '/workspace',
+    tab: 'sop',
+    buttonLabel: 'Open SOP Builder',
+    description: 'Document repeatable workflows with owner, numbered steps, quality checks, and escalation path.',
+    keywords: ['sop', 'standard operating procedure', 'runbook', 'playbook', 'process doc', 'workflow', 'onboarding guide'],
+  },
+  {
+    id: 'biz-security-policy',
+    title: 'Security & Privacy Policy Kit',
+    category: 'Business & Software Teams',
+    mode: 'document',
+    route: '/workspace',
+    tab: 'security-policy',
+    buttonLabel: 'Open Security & Privacy Kit',
+    description: 'Baseline incident response plan, acceptable use note, or plain-language privacy summary (guidance only).',
+    keywords: ['security policy', 'incident response', 'acceptable use', 'privacy summary', 'data protection', 'compliance', 'security plan'],
+  },
+  {
+    id: 'biz-vendor-eval',
+    title: 'Vendor & Cost Comparison Matrix',
+    category: 'Business & Software Teams',
+    mode: 'calculator',
+    route: '/workspace',
+    tab: 'vendor-eval',
+    buttonLabel: 'Open Vendor Comparison',
+    description: 'Compare SaaS tools, cloud hosts, or suppliers side-by-side with weighted scores and PDF summary.',
+    keywords: ['vendor comparison', 'compare saas', 'supplier comparison', 'procurement', 'decision matrix', 'evaluate tools', 'build vs buy'],
+  },
 ];
 
 export function getToolEntry(id: ValidToolId): ToolDirectoryEntry | null {
@@ -465,6 +608,21 @@ export function localRouteProblem(
   }
 
   if (
+    /\b(auto[- ]?fill|fill.*behalf|fill.*for me|fill out.*for me|saved profile|autofill)\b/.test(q)
+  ) {
+    return {
+      category: 'Smart Form Assistant',
+      tool: 'form-autofill-assistant',
+      title: 'Form Auto-Fill Assistant',
+      summary:
+        'Use a saved non-sensitive browser profile to pre-fill form fields or fillable PDFs on your behalf. Passwords, OTPs, PINs, cards, and ID numbers are always flagged and left blank.',
+      followUps: [],
+      matched: true,
+      mode: 'local',
+    };
+  }
+
+  if (
     /\b(explain.*form|blank pdf|fill.*pdf|fillable|acroform|pdf form|explain.*field|simple language)\b/.test(q) ||
     (q.includes('pdf') && /\b(fill|form|explain|understand)\b/.test(q))
   ) {
@@ -626,6 +784,162 @@ export function localRouteProblem(
           type: 'text',
         },
       ],
+      matched: true,
+      mode: 'local',
+    };
+  }
+
+  if (/\b(client invoice|gst invoice|tax invoice|create invoice|generate invoice|billing|freelance invoice|quotation)\b/.test(q)) {
+    return {
+      category: 'Business & Software Teams',
+      tool: 'biz-invoice',
+      title: 'Client Invoice Builder',
+      summary:
+        'Build a multi-currency invoice with line items, discounts, and GST/tax calculations, preview live totals, and export an A4 PDF.',
+      followUps: [],
+      matched: true,
+      mode: 'local',
+    };
+  }
+
+  if (/\b(proposal|sow|statement of work|scope of work|project quote|software quote|client pitch)\b/.test(q)) {
+    return {
+      category: 'Business & Software Teams',
+      tool: 'biz-proposal',
+      title: 'Proposal & SOW Generator',
+      summary:
+        'Turn a client brief into a structured project proposal and Statement of Work you can edit and download as an A4 PDF.',
+      followUps: [],
+      matched: true,
+      mode: 'local',
+    };
+  }
+
+  if (/\b(bug report|postmortem|incident report|qa ticket|jira ticket|outage|root cause)\b/.test(q)) {
+    return {
+      category: 'Business & Software Teams',
+      tool: 'biz-bug-report',
+      title: 'QA Bug Report & Incident Postmortem',
+      summary:
+        'Create clean Markdown bug tickets or incident postmortems with severity, reproduction steps, and A4 PDF export.',
+      followUps: [],
+      matched: true,
+      mode: 'local',
+    };
+  }
+
+  if (/\b(meeting notes|action items|standup|minutes of meeting|mom|meeting summary)\b/.test(q)) {
+    return {
+      category: 'Business & Software Teams',
+      tool: 'biz-meeting-notes',
+      title: 'Meeting Notes → Action Items',
+      summary:
+        'Paste raw meeting or standup notes to extract a concise summary, decisions, action items, and open questions.',
+      followUps: [],
+      matched: true,
+      mode: 'local',
+    };
+  }
+
+  if (/\b(nda|non-disclosure|contract|sla|agreement clause|freelance agreement|ip ownership)\b/.test(q)) {
+    return {
+      category: 'Business & Software Teams',
+      tool: 'biz-nda-explainer',
+      title: 'NDA & Contract Clause Explainer',
+      summary:
+        'Paste an NDA, SLA, or contract clause for a plain-language breakdown of obligations and watch-outs (guidance only).',
+      followUps: [],
+      matched: true,
+      mode: 'local',
+    };
+  }
+
+  if (/\b(release checklist|launch checklist|deployment checklist|go live|deploy checklist|qa checklist)\b/.test(q)) {
+    return {
+      category: 'Business & Software Teams',
+      tool: 'biz-release-checklist',
+      title: 'Software Release & Launch Checklist',
+      summary:
+        'Track pre-launch engineering checks locally in your browser and copy the checklist as Markdown.',
+      followUps: [],
+      matched: true,
+      mode: 'local',
+    };
+  }
+
+  if (/\b(prd|product spec|api spec|feature spec|requirements doc|user stor|technical spec)\b/.test(q)) {
+    return {
+      category: 'Business & Software Teams',
+      tool: 'biz-prd',
+      title: 'PRD & API Spec Brief',
+      summary:
+        'Structure rough product ideas into a clear PRD with user stories, API notes, edge cases, and acceptance criteria.',
+      followUps: [],
+      matched: true,
+      mode: 'local',
+    };
+  }
+
+  if (/\b(support reply|escalation|angry customer|sla breach|outage update|client apology|ticket reply|billing dispute)\b/.test(q)) {
+    return {
+      category: 'Business & Software Teams',
+      tool: 'biz-support-reply',
+      title: 'Support & Escalation Reply',
+      summary:
+        'Draft calm, factual email replies for customer delays, service outages, billing disputes, or escalations.',
+      followUps: [],
+      matched: true,
+      mode: 'local',
+    };
+  }
+
+  if (/\b(job description|offer letter|hiring|experience letter|internship certificate|relieving letter|hr doc)\b/.test(q)) {
+    return {
+      category: 'Business & Software Teams',
+      tool: 'biz-hr-docs',
+      title: 'Hiring & HR Document Pack',
+      summary:
+        'Generate job descriptions, offer letters, internship certificates, and experience letters for any company role.',
+      followUps: [],
+      matched: true,
+      mode: 'local',
+    };
+  }
+
+  if (/\b(sop|standard operating procedure|runbook|playbook|process doc|workflow doc|onboarding guide)\b/.test(q)) {
+    return {
+      category: 'Business & Software Teams',
+      tool: 'biz-sop',
+      title: 'SOP & Process Builder',
+      summary:
+        'Turn rough workflow steps into a clean Standard Operating Procedure with owner, checks, and escalation path.',
+      followUps: [],
+      matched: true,
+      mode: 'local',
+    };
+  }
+
+  if (/\b(security policy|incident response|acceptable use|privacy summary|data protection|compliance|security plan)\b/.test(q)) {
+    return {
+      category: 'Business & Software Teams',
+      tool: 'biz-security-policy',
+      title: 'Security & Privacy Policy Kit',
+      summary:
+        'Draft baseline incident response plans, employee acceptable use notes, or plain-language privacy summaries (guidance only).',
+      followUps: [],
+      matched: true,
+      mode: 'local',
+    };
+  }
+
+  if (/\b(vendor|supplier|compare saas|compare tools|procurement|decision matrix|build vs buy)\b/.test(q)) {
+    return {
+      category: 'Business & Software Teams',
+      tool: 'biz-vendor-eval',
+      title: 'Vendor & Cost Comparison Matrix',
+      summary:
+        'Score SaaS tools, cloud providers, or suppliers side-by-side by cost, reliability, security, support, and lock-in risk.',
+      followUps: [],
       matched: true,
       mode: 'local',
     };

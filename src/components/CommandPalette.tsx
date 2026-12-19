@@ -11,6 +11,8 @@ interface CommandPaletteProps {
 
 const EXTRA_PAGES: Array<{ id: string; title: string; category: string; route: AppRoute; keywords: string }> = [
   { id: 'page-home', title: 'Home', category: 'Navigation', route: '/', keywords: 'home start search' },
+  { id: 'page-workspace', title: 'Business & Software Teams', category: 'Navigation', route: '/workspace', keywords: 'business software company invoice proposal bug nda meeting release' },
+  { id: 'page-intro', title: 'Intro Video (42s MP4)', category: 'Media', route: '/intro', keywords: 'video intro mp4 reel download vertical commonly' },
   { id: 'page-about', title: 'About COMMONLY', category: 'Information', route: '/about', keywords: 'about' },
   { id: 'page-privacy', title: 'Privacy Policy', category: 'Information', route: '/privacy', keywords: 'privacy data security' },
   { id: 'page-terms', title: 'Terms of Use', category: 'Information', route: '/terms', keywords: 'terms' },

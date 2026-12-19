@@ -181,8 +181,8 @@ export function Layout({
         {children}
       </main>
 
-      <footer className="border-t border-neutral-200 bg-neutral-50 dark:border-neutral-800 dark:bg-[#0E0E0E]">
-        <div className="mx-auto max-w-6xl px-4 py-12 sm:px-6">
+      <footer className="border-t border-neutral-200 bg-neutral-50 transition-colors duration-200 hover:border-sky-300/70 focus-within:border-sky-400/80 dark:border-neutral-800 dark:bg-[#0E0E0E] dark:hover:border-sky-400/40 dark:focus-within:border-sky-300/60">
+        <div className="mx-auto max-w-6xl px-4 py-12 sm:px-6 selection:bg-sky-200 selection:text-sky-950 dark:selection:bg-sky-500/35 dark:selection:text-sky-100 rounded-2xl transition-shadow duration-200 focus-within:shadow-[0_0_0_2px_rgba(125,211,252,0.18),0_0_32px_-8px_rgba(56,189,248,0.3)] dark:focus-within:shadow-[0_0_0_2px_rgba(56,189,248,0.16),0_0_36px_-8px_rgba(125,211,252,0.3)]">
           <div className="flex flex-col gap-8 md:flex-row md:items-start md:justify-between">
             <div className="max-w-sm space-y-2">
               <div className="flex items-center gap-2.5">
@@ -234,7 +234,7 @@ export function Layout({
                       <button
                         type="button"
                         onClick={() => handleNav(item.route)}
-                        className="min-h-[36px] py-1 text-left text-neutral-600 hover:text-neutral-950 hover:underline dark:text-neutral-400 dark:hover:text-white"
+                        className="min-h-[36px] -mx-2 rounded-lg border border-transparent px-2 py-1 text-left text-neutral-600 transition-all duration-200 hover:border-sky-400/60 hover:bg-sky-50/70 hover:text-neutral-950 hover:shadow-[0_0_16px_-4px_rgba(56,189,248,0.45)] active:border-sky-500 active:shadow-[0_0_0_3px_rgba(56,189,248,0.28)] focus-visible:border-sky-400 focus-visible:bg-sky-50/80 focus-visible:text-neutral-950 focus-visible:outline-none focus-visible:shadow-[0_0_0_3px_rgba(125,211,252,0.3),0_0_20px_-4px_rgba(56,189,248,0.48)] dark:text-neutral-400 dark:hover:border-sky-300/60 dark:hover:bg-sky-950/35 dark:hover:text-white dark:hover:shadow-[0_0_18px_-4px_rgba(125,211,252,0.45)] dark:focus-visible:border-sky-300 dark:focus-visible:bg-sky-950/45 dark:focus-visible:text-white dark:focus-visible:shadow-[0_0_0_3px_rgba(56,189,248,0.25),0_0_22px_-4px_rgba(125,211,252,0.5)]"
                       >
                         {item.label}
                       </button>
@@ -250,7 +250,7 @@ export function Layout({
                       <button
                         type="button"
                         onClick={() => handleNav(item.route)}
-                        className="min-h-[36px] py-1 text-left text-neutral-600 hover:text-neutral-950 hover:underline dark:text-neutral-400 dark:hover:text-white"
+                        className="min-h-[36px] -mx-2 rounded-lg border border-transparent px-2 py-1 text-left text-neutral-600 transition-all duration-200 hover:border-sky-400/60 hover:bg-sky-50/70 hover:text-neutral-950 hover:shadow-[0_0_16px_-4px_rgba(56,189,248,0.45)] active:border-sky-500 active:shadow-[0_0_0_3px_rgba(56,189,248,0.28)] focus-visible:border-sky-400 focus-visible:bg-sky-50/80 focus-visible:text-neutral-950 focus-visible:outline-none focus-visible:shadow-[0_0_0_3px_rgba(125,211,252,0.3),0_0_20px_-4px_rgba(56,189,248,0.48)] dark:text-neutral-400 dark:hover:border-sky-300/60 dark:hover:bg-sky-950/35 dark:hover:text-white dark:hover:shadow-[0_0_18px_-4px_rgba(125,211,252,0.45)] dark:focus-visible:border-sky-300 dark:focus-visible:bg-sky-950/45 dark:focus-visible:text-white dark:focus-visible:shadow-[0_0_0_3px_rgba(56,189,248,0.25),0_0_22px_-4px_rgba(125,211,252,0.5)]"
                       >
                         {item.label}
                       </button>

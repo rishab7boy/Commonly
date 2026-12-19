@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react';
-import { Menu, Moon, Search, Sun, X } from 'lucide-react';
+import { Mail, Menu, Moon, Search, Sun, X } from 'lucide-react';
 import { BrandMark } from './BrandMark';
 import { getTranslations } from '../i18n/translations';
 import type { AppRoute, Language } from '../types/commonly';
@@ -197,6 +197,32 @@ export function Layout({
               <p className="text-sm text-neutral-600 dark:text-neutral-400">
                 {t.brand.tagline}
               </p>
+              <div className="flex flex-wrap items-center gap-2.5 pt-2">
+                <a
+                  href="https://www.linkedin.com/company/commonly1/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="Follow COMMONLY on LinkedIn (opens in a new tab)"
+                  className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-neutral-200 bg-white px-3.5 text-sm font-medium text-neutral-900 transition-all duration-200 hover:border-sky-400/75 hover:shadow-[0_0_0_3px_rgba(125,211,252,0.22),0_0_22px_-4px_rgba(56,189,248,0.45)] active:border-sky-500 active:shadow-[0_0_0_4px_rgba(56,189,248,0.3),0_0_26px_-2px_rgba(56,189,248,0.55)] focus-visible:border-sky-400 focus-visible:outline-none focus-visible:shadow-[0_0_0_3px_rgba(125,211,252,0.32),0_0_24px_-4px_rgba(56,189,248,0.5)] dark:border-neutral-800 dark:bg-[#121212] dark:text-neutral-100 dark:hover:border-sky-300/75 dark:hover:shadow-[0_0_0_3px_rgba(56,189,248,0.2),0_0_26px_-4px_rgba(125,211,252,0.5)] dark:active:border-sky-300 dark:focus-visible:border-sky-300 dark:focus-visible:shadow-[0_0_0_3px_rgba(56,189,248,0.28),0_0_28px_-4px_rgba(125,211,252,0.58)]"
+                >
+                  <svg
+                    viewBox="0 0 24 24"
+                    className="h-4 w-4 fill-current shrink-0"
+                    aria-hidden="true"
+                  >
+                    <path d="M19 3A2 2 0 0 1 21 5V19A2 2 0 0 1 19 21H5A2 2 0 0 1 3 19V5A2 2 0 0 1 5 3H19M18.5 18.5V13.2A3.26 3.26 0 0 0 15.24 9.94C14.39 9.94 13.4 10.46 12.92 11.24V10.13H10.13V18.5H12.92V13.57C12.92 12.8 13.54 12.17 14.31 12.17A1.4 1.4 0 0 1 15.71 13.57V18.5H18.5M6.88 8.56A1.68 1.68 0 0 0 8.56 6.88C8.56 5.95 7.81 5.19 6.88 5.19A1.69 1.69 0 0 0 5.19 6.88C5.19 7.81 5.95 8.56 6.88 8.56M8.27 18.5V10.13H5.5V18.5H8.27Z" />
+                  </svg>
+                  <span>LinkedIn</span>
+                </a>
+                <a
+                  href="mailto:connectcommonly@gmail.com"
+                  aria-label="Email COMMONLY at connectcommonly@gmail.com"
+                  className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-neutral-200 bg-white px-3.5 text-sm font-medium text-neutral-900 transition-all duration-200 hover:border-sky-400/75 hover:shadow-[0_0_0_3px_rgba(125,211,252,0.22),0_0_22px_-4px_rgba(56,189,248,0.45)] active:border-sky-500 active:shadow-[0_0_0_4px_rgba(56,189,248,0.3),0_0_26px_-2px_rgba(56,189,248,0.55)] focus-visible:border-sky-400 focus-visible:outline-none focus-visible:shadow-[0_0_0_3px_rgba(125,211,252,0.32),0_0_24px_-4px_rgba(56,189,248,0.5)] dark:border-neutral-800 dark:bg-[#121212] dark:text-neutral-100 dark:hover:border-sky-300/75 dark:hover:shadow-[0_0_0_3px_rgba(56,189,248,0.2),0_0_26px_-4px_rgba(125,211,252,0.5)] dark:active:border-sky-300 dark:focus-visible:border-sky-300 dark:focus-visible:shadow-[0_0_0_3px_rgba(56,189,248,0.28),0_0_28px_-4px_rgba(125,211,252,0.58)]"
+                >
+                  <Mail className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>connectcommonly@gmail.com</span>
+                </a>
+              </div>
             </div>
 
             <div className="grid grid-cols-2 gap-8 sm:grid-cols-2 text-sm">

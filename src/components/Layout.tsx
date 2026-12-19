@@ -267,9 +267,22 @@ export function Layout({
             <p className="text-sm leading-relaxed text-neutral-700 dark:text-neutral-300">
               {t.footer.controlNotice}
             </p>
-            <p className="text-xs text-neutral-500 dark:text-neutral-400">
-              {t.footer.copyright}
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-neutral-500 dark:text-neutral-400">
+              <p>{t.footer.copyright}</p>
+              <p className="inline-flex items-center gap-2 font-semibold text-neutral-700 dark:text-neutral-200">
+                <svg
+                  viewBox="0 0 18 12"
+                  className="h-3 w-4.5 rounded-[2px] border border-neutral-300 dark:border-neutral-600 shrink-0"
+                  aria-hidden="true"
+                >
+                  <rect width="18" height="4" y="0" fill="#FF9933" />
+                  <rect width="18" height="4" y="4" fill="#FFFFFF" />
+                  <rect width="18" height="4" y="8" fill="#138808" />
+                  <circle cx="9" cy="6" r="1.25" fill="#000080" />
+                </svg>
+                <span>Made in India</span>
+              </p>
+            </div>
           </div>
         </div>
       </footer>

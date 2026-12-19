@@ -14,6 +14,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { AnimatedCounter } from '../components/AnimatedCounter';
+import { HeroCartoonDoodles, LeafMascot } from '../components/CartoonEffects';
 import { getTranslations } from '../i18n/translations';
 import { getLiveSuggestions, TOOL_DIRECTORY } from '../utils/problemRouter';
 import type { AppRoute, Language, SearchMode } from '../types/commonly';
@@ -343,18 +344,25 @@ export function HomePage({
   return (
     <div className="animate-fade-up">
       {/* Hero & Frosted-Glass Problem Finder */}
-      <section className="mx-auto max-w-4xl px-4 pt-14 pb-12 sm:px-6 sm:pt-20 sm:pb-16">
-        <div className="space-y-4">
-          <p className="text-xs font-semibold tracking-[0.14em] text-neutral-500 dark:text-neutral-400">
-            {t.brand.statement}
-          </p>
-          <h1 className="text-4xl font-bold tracking-tight text-neutral-950 sm:text-5xl md:text-[3.5rem] md:leading-[1.08] [text-wrap:balance] dark:text-white">
-            {t.home.headline}
-          </h1>
-          <p className="max-w-2xl text-base leading-relaxed text-neutral-600 sm:text-lg dark:text-neutral-300">
-            {t.home.subline}
-          </p>
-        </div>
+      <section className="web-hero-bg relative overflow-hidden">
+        <HeroCartoonDoodles />
+        <div className="relative z-10 mx-auto max-w-4xl px-4 pt-14 pb-12 sm:px-6 sm:pt-20 sm:pb-16">
+          <div className="flex items-start justify-between gap-4">
+            <div className="space-y-4">
+              <p className="text-xs font-extrabold tracking-[0.14em] text-[#E11D48] dark:text-[#FB7185]">
+                {t.brand.statement}
+              </p>
+              <h1 className="text-4xl font-bold tracking-tight text-neutral-950 sm:text-5xl md:text-[3.5rem] md:leading-[1.08] [text-wrap:balance] dark:text-white">
+                {t.home.headline}
+              </h1>
+              <p className="max-w-2xl text-base leading-relaxed text-neutral-600 sm:text-lg dark:text-neutral-300">
+                {t.home.subline}
+              </p>
+            </div>
+            <div className="hidden sm:block pt-2">
+              <LeafMascot thinking={isSearching} />
+            </div>
+          </div>
 
         <form onSubmit={handleSubmit} className="mt-8 space-y-4" noValidate aria-busy={isSearching}>
           <div ref={searchBoxRef} className="relative">
@@ -515,7 +523,7 @@ export function HomePage({
                       disabled={isSearching}
                       aria-label={isSearching ? t.home.findingButton : t.home.findButton}
                       title={isSearching ? t.home.findingButton : t.home.findButton}
-                      className="inline-flex h-11 w-11 items-center justify-center rounded-full bg-neutral-950 text-white transition-all duration-150 hover:bg-neutral-800 active:scale-95 disabled:cursor-wait disabled:opacity-75 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-950 dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200 dark:focus-visible:outline-white"
+                      className="cartoon-pop inline-flex h-11 w-11 items-center justify-center rounded-full border-2 border-neutral-950 bg-[#E11D48] text-white disabled:cursor-wait disabled:opacity-75 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] dark:border-white"
                     >
                       {isSearching ? (
                         <Loader2 className="h-4 w-4 motion-safe:animate-spin" aria-hidden="true" />
@@ -585,7 +593,7 @@ export function HomePage({
             <button
               type="submit"
               disabled={isSearching}
-              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-neutral-950 px-5 py-2.5 text-sm font-medium text-white whitespace-nowrap shrink-0 transition-colors hover:bg-neutral-800 disabled:cursor-wait disabled:opacity-75 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-950 dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200 dark:focus-visible:outline-white"
+              className="cartoon-pop inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border-2 border-neutral-950 bg-[#1D4ED8] px-5 py-2.5 text-sm font-bold text-white whitespace-nowrap shrink-0 disabled:cursor-wait disabled:opacity-75 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E11D48] dark:border-white dark:bg-[#E11D48]"
             >
               <span>{isSearching ? t.home.findingButton : t.home.findButton}</span>
               {isSearching ? (
@@ -625,7 +633,7 @@ export function HomePage({
                 type="button"
                 disabled={isSearching}
                 onClick={() => void handleChipClick(chip)}
-                className="min-h-[44px] rounded-2xl border border-neutral-200 bg-neutral-50 px-4 py-2 text-left text-sm text-neutral-800 transition-colors hover:border-neutral-950 hover:bg-white disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-950 dark:border-neutral-800 dark:bg-[#141414] dark:text-neutral-200 dark:hover:border-white dark:hover:bg-[#1A1A1A] dark:focus-visible:outline-white"
+                className="cartoon-chip min-h-[44px] rounded-2xl border border-neutral-200 bg-neutral-50 px-4 py-2 text-left text-sm text-neutral-800 hover:border-neutral-950 hover:bg-white disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-950 dark:border-neutral-800 dark:bg-[#141414] dark:text-neutral-200 dark:hover:border-white dark:hover:bg-[#1A1A1A] dark:focus-visible:outline-white"
               >
                 {chip}
               </button>
@@ -656,22 +664,23 @@ export function HomePage({
             </p>
           </div>
         </div>
+        </div>
       </section>
 
       {/* Slow scrolling task ticker */}
       <section
         aria-label={t.home.tickerLabel}
-        className="border-y border-neutral-200 bg-neutral-50 py-3.5 overflow-hidden dark:border-neutral-800 dark:bg-[#101010]"
+        className="border-y-2 border-neutral-950 bg-[#1D4ED8] py-3.5 overflow-hidden dark:border-[#FB7185]/70 dark:bg-[#0F172A]"
       >
         <div className="animate-ticker">
           {[...t.home.tickerItems, ...t.home.tickerItems].map((item, idx) => (
             <span
               key={`${item}-${idx}`}
-              className="mx-6 inline-flex items-center gap-6 text-sm font-medium text-neutral-700 whitespace-nowrap dark:text-neutral-300"
+              className="mx-6 inline-flex items-center gap-6 text-sm font-bold tracking-wide text-white whitespace-nowrap"
             >
               <span>{item}</span>
-              <span aria-hidden="true" className="text-neutral-400 dark:text-neutral-600">
-                /
+              <span aria-hidden="true" className="text-[#FDA4AF]">
+                ✦
               </span>
             </span>
           ))}
@@ -690,15 +699,21 @@ export function HomePage({
         </div>
 
         <div className="mt-8 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-          {t.home.popularCards.map((card) => (
+          {t.home.popularCards.map((card, idx) => (
             <button
               key={card.id}
               type="button"
               onClick={() => onNavigateWithTab(card.route, card.tab)}
-              className="card-tilt group flex flex-col justify-between rounded-2xl border border-neutral-200 bg-white p-6 text-left transition-colors hover:border-neutral-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-950 dark:border-neutral-800 dark:bg-[#121212] dark:hover:border-white dark:focus-visible:outline-white"
+              className="cartoon-card group flex flex-col justify-between rounded-2xl border-neutral-950/20 bg-white p-6 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#E11D48] dark:border-neutral-700 dark:bg-[#0F172A]"
             >
               <div className="space-y-3">
-                <p className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
+                <p
+                  className={`text-xs font-extrabold uppercase tracking-wider ${
+                    idx % 2 === 0
+                      ? 'text-[#E11D48] dark:text-[#FB7185]'
+                      : 'text-[#1D4ED8] dark:text-[#60A5FA]'
+                  }`}
+                >
                   {card.kicker}
                 </p>
                 <h3 className="text-lg font-semibold text-neutral-950 dark:text-white">
@@ -736,9 +751,9 @@ export function HomePage({
             {t.home.steps.map((step) => (
               <div
                 key={step.number}
-                className="card-tilt rounded-2xl border border-neutral-200 bg-white p-6 dark:border-neutral-800 dark:bg-[#121212]"
+                className="cartoon-card rounded-2xl border border-neutral-200 bg-white p-6 hover:border-neutral-950 dark:border-neutral-800 dark:bg-[#121212] dark:hover:border-white"
               >
-                <p className="font-mono text-sm font-semibold tabular-nums text-neutral-500 dark:text-neutral-400">
+                <p className="cartoon-wiggle-hover inline-block font-mono text-sm font-semibold tabular-nums text-neutral-500 dark:text-neutral-400">
                   {step.number}
                 </p>
                 <h3 className="mt-3 text-lg font-semibold text-neutral-950 dark:text-white">
@@ -772,7 +787,7 @@ export function HomePage({
             {t.home.trustPoints.map((point) => (
               <div
                 key={point.title}
-                className="card-tilt rounded-2xl border border-neutral-200 bg-neutral-50 p-6 dark:border-neutral-800 dark:bg-[#121212]"
+                className="cartoon-card rounded-2xl border border-neutral-200 bg-neutral-50 p-6 hover:border-neutral-950 dark:border-neutral-800 dark:bg-[#121212] dark:hover:border-white"
               >
                 <h3 className="text-base font-semibold text-neutral-950 dark:text-white">
                   {point.title}

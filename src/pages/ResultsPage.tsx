@@ -197,7 +197,7 @@ export function ResultsPage({ query, result, onBackHome, onOpenTool }: ResultsPa
             <div className="flex flex-wrap items-center gap-3">
               <button
                 type="submit"
-                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-neutral-950 px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-neutral-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-950 dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200 dark:focus-visible:outline-white"
+                className="cartoon-pop inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-neutral-950 px-5 py-2.5 text-sm font-medium text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-950 dark:bg-white dark:text-neutral-950 dark:focus-visible:outline-white"
               >
                 <span>{target.buttonLabel}</span>
                 <ArrowRight className="h-4 w-4" aria-hidden="true" />
@@ -205,7 +205,7 @@ export function ResultsPage({ query, result, onBackHome, onOpenTool }: ResultsPa
               <button
                 type="button"
                 onClick={onBackHome}
-                className="min-h-[44px] rounded-xl border border-neutral-300 px-4 py-2 text-sm font-medium text-neutral-800 hover:border-neutral-950 dark:border-neutral-700 dark:text-neutral-200 dark:hover:border-white"
+                className="cartoon-pop min-h-[44px] rounded-xl border border-neutral-300 px-4 py-2 text-sm font-medium text-neutral-800 hover:border-neutral-950 dark:border-neutral-700 dark:text-neutral-200 dark:hover:border-white"
               >
                 Try another request
               </button>
@@ -222,7 +222,7 @@ export function ResultsPage({ query, result, onBackHome, onOpenTool }: ResultsPa
                   key={item.label}
                   type="button"
                   onClick={() => onOpenTool(item.route, item.tab)}
-                  className="card-tilt flex min-h-[44px] items-center justify-between gap-2 rounded-xl border border-neutral-200 px-4 py-3 text-left text-sm font-medium text-neutral-900 hover:border-neutral-950 dark:border-neutral-800 dark:text-neutral-100 dark:hover:border-white"
+                  className="cartoon-card flex min-h-[44px] items-center justify-between gap-2 rounded-xl border border-neutral-200 px-4 py-3 text-left text-sm font-medium text-neutral-900 hover:border-neutral-950 dark:border-neutral-800 dark:text-neutral-100 dark:hover:border-white"
                 >
                   <span>{item.label}</span>
                   <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />

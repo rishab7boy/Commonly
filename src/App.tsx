@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { CartoonClickBurst } from './components/CartoonEffects';
 import { CommandPalette } from './components/CommandPalette';
 import { Layout } from './components/Layout';
 import { ToastContainer, useToasts } from './components/Toast';
@@ -233,6 +234,7 @@ export default function App() {
       />
 
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+      <CartoonClickBurst />
     </>
   );
 }

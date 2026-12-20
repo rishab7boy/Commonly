@@ -9,8 +9,15 @@ import { createGitHubWebhookRouter, createSecurityApiRouter } from './src/routes
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
+const SERVE_STATIC = process.env.SERVE_STATIC !== 'false';
+const ALLOWED_ORIGINS = new Set(
+  (process.env.ALLOWED_ORIGINS ?? '')
+    .split(',')
+    .map((origin) => origin.trim().replace(/\/+$/, ''))
+    .filter(Boolean)
+);
 
 type ValidToolId =
   | 'form-scholarship'
@@ -601,6 +608,42 @@ async function createServer() {
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(self), geolocation=()');
     if (IS_PROD) {
       res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
+    next();
+  });
+
+  // Liveness/readiness endpoint for Cloud Run (exempt from /api rate limiter)
+  app.get('/healthz', (_req, res) => {
+    res.json({ status: 'ok', service: 'commonly-api' });
+  });
+
+  // Strict CORS allowlist for cross-origin frontend requests (e.g. Vercel -> Cloud Run).
+  // Requests with no Origin header (webhooks, curl, health checks) pass through unchanged.
+  app.use((req, res, next) => {
+    const rawOrigin = req.headers.origin;
+    if (!rawOrigin) {
+      next();
+      return;
+    }
+
+    const normalizedOrigin = rawOrigin.replace(/\/+$/, '');
+    if (ALLOWED_ORIGINS.has(normalizedOrigin)) {
+      res.setHeader('Access-Control-Allow-Origin', normalizedOrigin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PATCH,PUT,DELETE,OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Authorization,Content-Type,X-Org-Id');
+      res.setHeader('Access-Control-Max-Age', '600');
+      if (req.method === 'OPTIONS') {
+        res.status(204).end();
+        return;
+      }
+      next();
+      return;
+    }
+
+    if (req.method === 'OPTIONS' && req.path.startsWith('/api')) {
+      res.status(403).json({ error: 'Origin not allowed by CORS policy.' });
+      return;
     }
     next();
   });
@@ -1427,16 +1470,27 @@ Return up to 2 short, practical follow-up questions only if helpful to pre-fill 
       appType: 'spa',
     });
     app.use(vite.middlewares);
-  } else {
+  } else if (SERVE_STATIC) {
     const distDir = path.resolve(__dirname, 'dist');
     app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
+    app.get('*', (req, res) => {
+      if (req.path.startsWith('/api/')) {
+        res.status(404).json({ error: 'API route not found.' });
+        return;
+      }
       const indexFile = path.join(distDir, 'index.html');
       if (fs.existsSync(indexFile)) {
         res.sendFile(indexFile);
       } else {
         res.status(404).send('Build output not found. Run npm run build first.');
       }
+    });
+  } else {
+    app.use('/api', (_req, res) => {
+      res.status(404).json({ error: 'API route not found.' });
+    });
+    app.get('/', (_req, res) => {
+      res.json({ status: 'ok', service: 'commonly-api' });
     });
   }
 

@@ -1,0 +1,17 @@
+node_modules
+dist
+dist-server
+.git
+.env
+.env.*
+!.env.example
+.aistudio
+coverage
+*.log
+.DS_Store
+public
+tests
+README.md
+index.html
+vercel.json
+vite.config.ts

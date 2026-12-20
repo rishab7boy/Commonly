@@ -145,9 +145,24 @@ export function IntegrationsPage({
           {readinessRow('GITHUB_WEBHOOK_SECRET', data.githubApp.webhookSecretPresent, 'HMAC-SHA256 verification on /api/integrations/github/webhook')}
 
           {!data.githubApp.configured && (
-            <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
-              GitHub App credentials are not configured in server environment variables. Rather than simulating a real GitHub OAuth connection, you can connect public repositories on the Repositories page or explicitly use Demonstration Mode below.
-            </p>
+            <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 space-y-1.5 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+              <p>
+                GitHub App credentials are not configured in server environment secrets yet. Add{' '}
+                <code className="font-mono">GITHUB_APP_ID</code>,{' '}
+                <code className="font-mono">GITHUB_APP_PRIVATE_KEY</code>, and{' '}
+                <code className="font-mono">GITHUB_WEBHOOK_SECRET</code> in your runtime Secrets panel, or use public repos / Demonstration Mode below.
+              </p>
+              <p>
+                <strong>Webhook URL:</strong>{' '}
+                <code className="font-mono break-all">
+                  {typeof window !== 'undefined' ? `${window.location.origin}/api/integrations/github/webhook` : '/api/integrations/github/webhook'}
+                </code>
+              </p>
+              <p>
+                <strong>Minimum GitHub Permissions:</strong> Repository <code className="font-mono">Contents: Read-only</code>,{' '}
+                <code className="font-mono">Metadata: Read-only</code> · Events: <code className="font-mono">Push</code>, <code className="font-mono">Pull request</code>
+              </p>
+            </div>
           )}
         </div>
 

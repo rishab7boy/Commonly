@@ -142,7 +142,7 @@ export function RepositoriesPage({
   const handleSeedDemo = async () => {
     setSubmitting(true);
     try {
-      const res = await apiFetch('/api/integrations/demo/seed', { method: 'POST' });
+      const res = await apiFetch('/api/security/integrations/demo/seed', { method: 'POST' });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Could not seed demo repositories.');
       onToast('Demonstration repositories ready.', 'success');

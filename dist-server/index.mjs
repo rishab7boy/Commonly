@@ -1,0 +1,4217 @@
+var __defProp = Object.defineProperty;
+var __export = (target, all) => {
+  for (var name in all)
+    __defProp(target, name, { get: all[name], enumerable: true });
+};
+
+// server.ts
+import "dotenv/config";
+import express2 from "express";
+import fs2 from "fs";
+import path2 from "path";
+import { fileURLToPath } from "url";
+import { GoogleGenAI as GoogleGenAI2 } from "@google/genai";
+
+// src/routes/securityRoutes.ts
+import express, { Router } from "express";
+import { and as and3, desc as desc2, eq as eq3 } from "drizzle-orm";
+
+// src/db/index.ts
+import { drizzle } from "drizzle-orm/node-postgres";
+import { Pool } from "pg";
+
+// src/db/schema.ts
+var schema_exports = {};
+__export(schema_exports, {
+  acceptedRisks: () => acceptedRisks,
+  auditLogs: () => auditLogs,
+  findingAssignments: () => findingAssignments,
+  findingComments: () => findingComments,
+  findingOccurrences: () => findingOccurrences,
+  githubInstallations: () => githubInstallations,
+  notifications: () => notifications,
+  organisationMemberships: () => organisationMemberships,
+  organisations: () => organisations,
+  organisationsRelations: () => organisationsRelations,
+  reports: () => reports,
+  repositories: () => repositories,
+  scanJobs: () => scanJobs,
+  scanResults: () => scanResults,
+  securityFindings: () => securityFindings,
+  users: () => users,
+  usersRelations: () => usersRelations
+});
+import { relations } from "drizzle-orm";
+import {
+  boolean,
+  index,
+  integer,
+  pgTable,
+  serial,
+  text,
+  timestamp,
+  uniqueIndex
+} from "drizzle-orm/pg-core";
+var users = pgTable("users", {
+  id: serial("id").primaryKey(),
+  uid: text("uid").notNull().unique(),
+  email: text("email").notNull(),
+  displayName: text("display_name").notNull().default(""),
+  jobTitle: text("job_title").notNull().default("Engineer"),
+  activeOrgId: integer("active_org_id"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull()
+});
+var organisations = pgTable("organisations", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull(),
+  slug: text("slug").notNull().unique(),
+  industry: text("industry").notNull().default("SaaS / Software"),
+  sizeBand: text("size_band").notNull().default("11-50"),
+  onboardingCompleted: boolean("onboarding_completed").notNull().default(false),
+  settingsJson: text("settings_json").notNull().default("{}"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull()
+});
+var organisationMemberships = pgTable(
+  "organisation_memberships",
+  {
+    id: serial("id").primaryKey(),
+    orgId: integer("org_id").notNull().references(() => organisations.id, { onDelete: "cascade" }),
+    userId: integer("user_id").references(() => users.id, { onDelete: "cascade" }),
+    invitedEmail: text("invited_email").notNull(),
+    role: text("role").notNull().default("developer"),
+    // 'admin' | 'developer'
+    permissionsJson: text("permissions_json").notNull().default("[]"),
+    status: text("status").notNull().default("active"),
+    // 'active' | 'invited'
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at").defaultNow().notNull()
+  },
+  (t) => [
+    index("idx_org_members_org").on(t.orgId),
+    index("idx_org_members_user").on(t.userId),
+    uniqueIndex("uq_org_member_email").on(t.orgId, t.invitedEmail)
+  ]
+);
+var githubInstallations = pgTable(
+  "github_installations",
+  {
+    id: serial("id").primaryKey(),
+    orgId: integer("org_id").notNull().references(() => organisations.id, { onDelete: "cascade" }),
+    installationId: text("installation_id").notNull(),
+    accountLogin: text("account_login").notNull(),
+    accountType: text("account_type").notNull().default("Organization"),
+    permissionsJson: text("permissions_json").notNull().default("{}"),
+    webhookVerifiedAt: timestamp("webhook_verified_at"),
+    status: text("status").notNull().default("demo"),
+    // 'connected' | 'disconnected' | 'demo'
+    isDemo: boolean("is_demo").notNull().default(false),
+    connectedByUserId: integer("connected_by_user_id").references(() => users.id, {
+      onDelete: "set null"
+    }),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at").defaultNow().notNull()
+  },
+  (t) => [index("idx_gh_inst_org").on(t.orgId)]
+);
+var repositories = pgTable(
+  "repositories",
+  {
+    id: serial("id").primaryKey(),
+    orgId: integer("org_id").notNull().references(() => organisations.id, { onDelete: "cascade" }),
+    installationId: integer("installation_id").references(() => githubInstallations.id, {
+      onDelete: "set null"
+    }),
+    name: text("name").notNull(),
+    fullName: text("full_name").notNull(),
+    defaultBranch: text("default_branch").notNull().default("main"),
+    visibility: text("visibility").notNull().default("private"),
+    environment: text("environment").notNull().default("production"),
+    // 'production' | 'staging' | 'internal'
+    internetExposed: boolean("internet_exposed").notNull().default(true),
+    businessCriticality: text("business_criticality").notNull().default("high"),
+    // 'critical' | 'high' | 'medium' | 'low'
+    isDemo: boolean("is_demo").notNull().default(false),
+    status: text("status").notNull().default("active"),
+    // 'active' | 'disconnected'
+    lastScanAt: timestamp("last_scan_at"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at").defaultNow().notNull()
+  },
+  (t) => [
+    index("idx_repos_org").on(t.orgId),
+    uniqueIndex("uq_repos_org_fullname").on(t.orgId, t.fullName)
+  ]
+);
+var scanJobs = pgTable(
+  "scan_jobs",
+  {
+    id: serial("id").primaryKey(),
+    orgId: integer("org_id").notNull().references(() => organisations.id, { onDelete: "cascade" }),
+    repositoryId: integer("repository_id").notNull().references(() => repositories.id, { onDelete: "cascade" }),
+    scanner: text("scanner").notNull().default("combined"),
+    // 'trivy' | 'osv-scanner' | 'combined'
+    status: text("status").notNull().default("queued"),
+    // 'queued' | 'running' | 'completed' | 'failed'
+    trigger: text("trigger").notNull().default("manual"),
+    // 'manual' | 'webhook' | 'demo'
+    isDemo: boolean("is_demo").notNull().default(false),
+    startedAt: timestamp("started_at"),
+    completedAt: timestamp("completed_at"),
+    durationMs: integer("duration_ms"),
+    summaryJson: text("summary_json").notNull().default("{}"),
+    errorMessage: text("error_message"),
+    createdByUserId: integer("created_by_user_id").references(() => users.id, {
+      onDelete: "set null"
+    }),
+    createdAt: timestamp("created_at").defaultNow().notNull()
+  },
+  (t) => [
+    index("idx_scans_org").on(t.orgId),
+    index("idx_scans_repo").on(t.repositoryId)
+  ]
+);
+var scanResults = pgTable(
+  "scan_results",
+  {
+    id: serial("id").primaryKey(),
+    orgId: integer("org_id").notNull().references(() => organisations.id, { onDelete: "cascade" }),
+    scanJobId: integer("scan_job_id").notNull().references(() => scanJobs.id, { onDelete: "cascade" }),
+    repositoryId: integer("repository_id").notNull().references(() => repositories.id, { onDelete: "cascade" }),
+    scanner: text("scanner").notNull(),
+    // 'trivy' | 'osv-scanner'
+    rawSummaryJson: text("raw_summary_json").notNull().default("{}"),
+    findingsCount: integer("findings_count").notNull().default(0),
+    createdAt: timestamp("created_at").defaultNow().notNull()
+  },
+  (t) => [
+    index("idx_scan_results_org").on(t.orgId),
+    index("idx_scan_results_job").on(t.scanJobId)
+  ]
+);
+var securityFindings = pgTable(
+  "security_findings",
+  {
+    id: serial("id").primaryKey(),
+    orgId: integer("org_id").notNull().references(() => organisations.id, { onDelete: "cascade" }),
+    repositoryId: integer("repository_id").notNull().references(() => repositories.id, { onDelete: "cascade" }),
+    findingCode: text("finding_code").notNull(),
+    fingerprint: text("fingerprint").notNull(),
+    sourceScanner: text("source_scanner").notNull(),
+    // 'trivy' | 'osv-scanner'
+    findingType: text("finding_type").notNull(),
+    // 'vulnerability' | 'secret' | 'misconfiguration'
+    title: text("title").notNull(),
+    severity: text("severity").notNull(),
+    // 'critical' | 'high' | 'medium' | 'low'
+    cveId: text("cve_id"),
+    advisoryUrl: text("advisory_url"),
+    packageOrFile: text("package_or_file").notNull(),
+    installedVersion: text("installed_version"),
+    fixedVersion: text("fixed_version"),
+    description: text("description").notNull(),
+    redactedEvidence: text("redacted_evidence").notNull(),
+    remediation: text("remediation").notNull(),
+    exploitAvailable: boolean("exploit_available").notNull().default(false),
+    activelyExploited: boolean("actively_exploited").notNull().default(false),
+    priorityScore: integer("priority_score").notNull().default(50),
+    priorityBucket: text("priority_bucket").notNull().default("P2 Scheduled"),
+    priorityAction: text("priority_action").notNull().default("Schedule remediation"),
+    priorityReasonsJson: text("priority_reasons_json").notNull().default("[]"),
+    status: text("status").notNull().default("open"),
+    // 'open' | 'in_progress' | 'resolved' | 'accepted_risk'
+    assigneeUserId: integer("assignee_user_id").references(() => users.id, {
+      onDelete: "set null"
+    }),
+    dueDate: text("due_date"),
+    isDemo: boolean("is_demo").notNull().default(false),
+    firstDetectedAt: timestamp("first_detected_at").defaultNow().notNull(),
+    lastDetectedAt: timestamp("last_detected_at").defaultNow().notNull(),
+    resolvedAt: timestamp("resolved_at"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at").defaultNow().notNull()
+  },
+  (t) => [
+    index("idx_findings_org_sev").on(t.orgId, t.severity),
+    index("idx_findings_org_status").on(t.orgId, t.status),
+    index("idx_findings_repo").on(t.repositoryId),
+    uniqueIndex("uq_finding_org_fp").on(t.orgId, t.fingerprint)
+  ]
+);
+var findingOccurrences = pgTable(
+  "finding_occurrences",
+  {
+    id: serial("id").primaryKey(),
+    orgId: integer("org_id").notNull().references(() => organisations.id, { onDelete: "cascade" }),
+    findingId: integer("finding_id").notNull().references(() => securityFindings.id, { onDelete: "cascade" }),
+    scanJobId: integer("scan_job_id").notNull().references(() => scanJobs.id, { onDelete: "cascade" }),
+    filePath: text("file_path").notNull(),
+    lineNumber: integer("line_number"),
+    snippetRedacted: text("snippet_redacted").notNull().default(""),
+    detectedAt: timestamp("detected_at").defaultNow().notNull()
+  },
+  (t) => [index("idx_occ_finding").on(t.findingId), index("idx_occ_org").on(t.orgId)]
+);
+var findingAssignments = pgTable(
+  "finding_assignments",
+  {
+    id: serial("id").primaryKey(),
+    orgId: integer("org_id").notNull().references(() => organisations.id, { onDelete: "cascade" }),
+    findingId: integer("finding_id").notNull().references(() => securityFindings.id, { onDelete: "cascade" }),
+    assigneeUserId: integer("assignee_user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    assignedByUserId: integer("assigned_by_user_id").references(() => users.id, {
+      onDelete: "set null"
+    }),
+    dueDate: text("due_date"),
+    note: text("note").notNull().default(""),
+    createdAt: timestamp("created_at").defaultNow().notNull()
+  },
+  (t) => [index("idx_assign_finding").on(t.findingId), index("idx_assign_org").on(t.orgId)]
+);
+var findingComments = pgTable(
+  "finding_comments",
+  {
+    id: serial("id").primaryKey(),
+    orgId: integer("org_id").notNull().references(() => organisations.id, { onDelete: "cascade" }),
+    findingId: integer("finding_id").notNull().references(() => securityFindings.id, { onDelete: "cascade" }),
+    authorUserId: integer("author_user_id").references(() => users.id, {
+      onDelete: "set null"
+    }),
+    authorEmail: text("author_email").notNull().default(""),
+    body: text("body").notNull(),
+    createdAt: timestamp("created_at").defaultNow().notNull()
+  },
+  (t) => [index("idx_comments_finding").on(t.findingId), index("idx_comments_org").on(t.orgId)]
+);
+var acceptedRisks = pgTable(
+  "accepted_risks",
+  {
+    id: serial("id").primaryKey(),
+    orgId: integer("org_id").notNull().references(() => organisations.id, { onDelete: "cascade" }),
+    findingId: integer("finding_id").notNull().references(() => securityFindings.id, { onDelete: "cascade" }),
+    reason: text("reason").notNull(),
+    approvedByUserId: integer("approved_by_user_id").references(() => users.id, {
+      onDelete: "set null"
+    }),
+    approvedByEmail: text("approved_by_email").notNull().default(""),
+    expiresAt: text("expires_at"),
+    createdAt: timestamp("created_at").defaultNow().notNull()
+  },
+  (t) => [index("idx_acc_risk_finding").on(t.findingId), index("idx_acc_risk_org").on(t.orgId)]
+);
+var auditLogs = pgTable(
+  "audit_logs",
+  {
+    id: serial("id").primaryKey(),
+    orgId: integer("org_id").notNull().references(() => organisations.id, { onDelete: "cascade" }),
+    actorUserId: integer("actor_user_id").references(() => users.id, {
+      onDelete: "set null"
+    }),
+    actorEmail: text("actor_email").notNull().default("system"),
+    action: text("action").notNull(),
+    resourceType: text("resource_type").notNull(),
+    resourceId: text("resource_id").notNull(),
+    detailsJson: text("details_json").notNull().default("{}"),
+    createdAt: timestamp("created_at").defaultNow().notNull()
+  },
+  (t) => [index("idx_audit_org_time").on(t.orgId, t.createdAt)]
+);
+var reports = pgTable(
+  "reports",
+  {
+    id: serial("id").primaryKey(),
+    orgId: integer("org_id").notNull().references(() => organisations.id, { onDelete: "cascade" }),
+    title: text("title").notNull(),
+    reportType: text("report_type").notNull().default("executive"),
+    includesDemo: boolean("includes_demo").notNull().default(false),
+    snapshotJson: text("snapshot_json").notNull().default("{}"),
+    createdByUserId: integer("created_by_user_id").references(() => users.id, {
+      onDelete: "set null"
+    }),
+    createdAt: timestamp("created_at").defaultNow().notNull()
+  },
+  (t) => [index("idx_reports_org").on(t.orgId)]
+);
+var notifications = pgTable(
+  "notifications",
+  {
+    id: serial("id").primaryKey(),
+    orgId: integer("org_id").notNull().references(() => organisations.id, { onDelete: "cascade" }),
+    userId: integer("user_id").references(() => users.id, { onDelete: "cascade" }),
+    title: text("title").notNull(),
+    body: text("body").notNull(),
+    severity: text("severity").notNull().default("info"),
+    read: boolean("read").notNull().default(false),
+    createdAt: timestamp("created_at").defaultNow().notNull()
+  },
+  (t) => [index("idx_notif_org").on(t.orgId), index("idx_notif_user").on(t.userId)]
+);
+var usersRelations = relations(users, ({ many }) => ({
+  memberships: many(organisationMemberships),
+  assignedFindings: many(securityFindings)
+}));
+var organisationsRelations = relations(organisations, ({ many }) => ({
+  memberships: many(organisationMemberships),
+  repositories: many(repositories),
+  findings: many(securityFindings),
+  scanJobs: many(scanJobs),
+  auditLogs: many(auditLogs),
+  reports: many(reports)
+}));
+
+// src/db/index.ts
+var createPool = () => {
+  if (!global._postgresPool) {
+    global._postgresPool = new Pool({
+      host: process.env["SQL_HOST"],
+      user: process.env["SQL_USER"],
+      password: process.env["SQL_PASSWORD"],
+      database: process.env["SQL_DB_NAME"],
+      max: 10,
+      connectionTimeoutMillis: 15e3
+    });
+    global._postgresPool.on("error", (err) => {
+      console.error("Unexpected error on idle SQL pool client:", err);
+    });
+  }
+  return global._postgresPool;
+};
+var pool = createPool();
+var db = drizzle(pool, { schema: schema_exports });
+
+// src/middleware/auth.ts
+import { and, eq } from "drizzle-orm";
+
+// src/lib/firebase-admin.ts
+import { initializeApp, getApps, getApp } from "firebase-admin/app";
+import { getAuth } from "firebase-admin/auth";
+
+// firebase-applet-config.json
+var firebase_applet_config_default = {
+  projectId: "xerotic-acre-sm2sj",
+  appId: "1:301029345610:web:b44fab8866b5b008b759b3",
+  apiKey: "AIzaSyD2Zx-A30rkS7q1SPfaI8VaiVeereOI0WU",
+  authDomain: "xerotic-acre-sm2sj.firebaseapp.com",
+  storageBucket: "xerotic-acre-sm2sj.firebasestorage.app",
+  messagingSenderId: "301029345610",
+  measurementId: "",
+  oAuthClientId: "301029345610-7aokbpn1jh4qs70acqq5pjk4555cmjsf.apps.googleusercontent.com",
+  recaptchaSiteKey: ""
+};
+
+// src/lib/firebase-admin.ts
+var projectId = process.env.FIREBASE_PROJECT_ID?.trim() || firebase_applet_config_default.projectId;
+var adminApp = getApps().length ? getApp() : initializeApp({
+  projectId
+});
+var adminAuth = getAuth(adminApp);
+
+// src/middleware/auth.ts
+async function syncAuthenticatedUser(decoded) {
+  const email = (decoded.email ?? "").toLowerCase();
+  const displayName = typeof decoded.name === "string" && decoded.name.trim() ? decoded.name.trim().slice(0, 120) : email.split("@")[0] || "User";
+  try {
+    const [upserted] = await db.insert(users).values({
+      uid: decoded.uid,
+      email,
+      displayName
+    }).onConflictDoUpdate({
+      target: users.uid,
+      set: {
+        email,
+        updatedAt: /* @__PURE__ */ new Date()
+      }
+    }).returning();
+    if (email) {
+      await db.update(organisationMemberships).set({
+        userId: upserted.id,
+        status: "active",
+        updatedAt: /* @__PURE__ */ new Date()
+      }).where(
+        and(
+          eq(organisationMemberships.invitedEmail, email),
+          eq(organisationMemberships.status, "invited")
+        )
+      );
+    }
+    return {
+      userId: upserted.id,
+      uid: upserted.uid,
+      email: upserted.email,
+      displayName: upserted.displayName || displayName,
+      activeOrgId: upserted.activeOrgId ?? null
+    };
+  } catch (error) {
+    console.error("Database user sync failed:", error);
+    throw new Error("Authentication profile sync failed.", { cause: error });
+  }
+}
+var requireAuth = async (req, res, next) => {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith("Bearer ")) {
+    res.status(401).json({ error: "Unauthorized: Missing authentication token" });
+    return;
+  }
+  const token = authHeader.slice("Bearer ".length).trim();
+  if (!token) {
+    res.status(401).json({ error: "Unauthorized: Empty authentication token" });
+    return;
+  }
+  try {
+    const decoded = await adminAuth.verifyIdToken(token);
+    req.user = decoded;
+    req.authContext = await syncAuthenticatedUser(decoded);
+    next();
+  } catch (error) {
+    console.error("Error verifying Firebase ID token:", error);
+    res.status(401).json({ error: "Unauthorized: Invalid or expired session" });
+  }
+};
+var requireOrgMembership = async (req, res, next) => {
+  if (!req.authContext) {
+    res.status(401).json({ error: "Unauthorized" });
+    return;
+  }
+  const headerOrg = req.headers["x-org-id"];
+  const requestedOrgId = typeof headerOrg === "string" && /^\d+$/.test(headerOrg) ? Number(headerOrg) : req.authContext.activeOrgId;
+  try {
+    const memberships = await db.select({
+      orgId: organisationMemberships.orgId,
+      role: organisationMemberships.role,
+      status: organisationMemberships.status,
+      orgName: organisations.name
+    }).from(organisationMemberships).innerJoin(organisations, eq(organisationMemberships.orgId, organisations.id)).where(
+      and(
+        eq(organisationMemberships.userId, req.authContext.userId),
+        eq(organisationMemberships.status, "active")
+      )
+    );
+    if (memberships.length === 0) {
+      res.status(403).json({ error: "No active organisation workspace found. Complete onboarding first." });
+      return;
+    }
+    const chosen = (requestedOrgId ? memberships.find((m) => m.orgId === requestedOrgId) : void 0) ?? memberships[0];
+    if (requestedOrgId && !memberships.some((m) => m.orgId === requestedOrgId)) {
+      res.status(403).json({ error: "Forbidden: You do not belong to the requested organisation." });
+      return;
+    }
+    req.orgContext = {
+      orgId: chosen.orgId,
+      orgName: chosen.orgName,
+      role: chosen.role === "admin" ? "admin" : "developer"
+    };
+    next();
+  } catch (error) {
+    console.error("Organisation membership lookup failed:", error);
+    res.status(500).json({ error: "Could not verify organisation permissions." });
+  }
+};
+var requireOrgAdmin = (req, res, next) => {
+  if (!req.orgContext || req.orgContext.role !== "admin") {
+    res.status(403).json({ error: "Admin permission required for this action." });
+    return;
+  }
+  next();
+};
+
+// src/services/security/aiAssistantService.ts
+import { GoogleGenAI } from "@google/genai";
+
+// src/services/security/secretRedactor.ts
+var SECRET_PATTERNS = [
+  {
+    name: "PEM Private Key",
+    regex: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
+    replacement: "[REDACTED_PRIVATE_KEY]"
+  },
+  {
+    name: "AWS Access Key",
+    regex: /\b(AKIA|ASIA)[0-9A-Z]{16}\b/g,
+    replacement: "[REDACTED_AWS_KEY]"
+  },
+  {
+    name: "GitHub Token",
+    regex: /\b(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_]{20,255}\b/g,
+    replacement: "[REDACTED_GITHUB_TOKEN]"
+  },
+  {
+    name: "Google API Key",
+    regex: /\bAIza[0-9A-Za-z\-_]{28,45}\b/g,
+    replacement: "[REDACTED_GOOGLE_KEY]"
+  },
+  {
+    name: "Stripe Secret Key",
+    regex: /\b(sk|rk)_(live|test)_[0-9A-Za-z]{16,99}\b/g,
+    replacement: "[REDACTED_STRIPE_KEY]"
+  },
+  {
+    name: "Slack Token",
+    regex: /\bxox[baprs]-[0-9A-Za-z\-]{10,120}\b/g,
+    replacement: "[REDACTED_SLACK_TOKEN]"
+  },
+  {
+    name: "JWT Token",
+    regex: /\beyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\b/g,
+    replacement: "[REDACTED_JWT]"
+  },
+  {
+    name: "Database Connection URI Password",
+    regex: /\b(postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|amqp):\/\/([^:\s]+):([^@\s]+)@/gi,
+    replacement: "$1://$2:[REDACTED]@"
+  },
+  {
+    name: "Bearer Header",
+    regex: /\b(Bearer\s+)[A-Za-z0-9\-._~+/]+=*/gi,
+    replacement: "$1[REDACTED_TOKEN]"
+  },
+  {
+    name: "Key-Value Secret Assignment",
+    regex: /\b(password|passwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|private[_-]?key|client[_-]?secret|webhook[_-]?secret)\b(\s*[:=]\s*["']?)([^\s"'\n,;]{4,})(["']?)/gi,
+    replacement: "$1$2[REDACTED]$4"
+  }
+];
+function redactSecrets(input, maxLength = 2400) {
+  if (!input) return "";
+  let result = input.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "");
+  for (const rule of SECRET_PATTERNS) {
+    result = result.replace(rule.regex, rule.replacement);
+  }
+  return result.trim().slice(0, maxLength);
+}
+function maskSecretSample(raw) {
+  const cleaned = (raw || "").trim();
+  if (!cleaned) return "[REDACTED]";
+  if (cleaned.length <= 8) return "[REDACTED]";
+  return `${cleaned.slice(0, 4)}****${cleaned.slice(-2)} [REDACTED]`;
+}
+function sanitizePlainText(input, maxLength = 500) {
+  if (typeof input !== "string") return "";
+  return input.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "").trim().slice(0, maxLength);
+}
+
+// src/services/security/aiAssistantService.ts
+var AiUnavailableError = class extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "AiUnavailableError";
+  }
+};
+function getGeminiClient() {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey || apiKey === "MY_GEMINI_API_KEY") {
+    return null;
+  }
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: { headers: { "User-Agent": "aistudio-build" } }
+  });
+}
+function withTimeout(promise, ms = 18e3) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("AI request timed out.")), ms);
+    promise.then((val) => {
+      clearTimeout(timer);
+      resolve(val);
+    }).catch((err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+  });
+}
+function isAiProviderConfigured() {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  return Boolean(apiKey && apiKey !== "MY_GEMINI_API_KEY");
+}
+async function askSecurityAssistant(params) {
+  const ai = getGeminiClient();
+  if (!ai) {
+    throw new AiUnavailableError(
+      "AI Security Assistant requires GEMINI_API_KEY to be configured on the server. Add your API key in environment secrets to enable live AI guidance."
+    );
+  }
+  const safeQuestion = redactSecrets(sanitizePlainText(params.question, 1200));
+  if (!safeQuestion) {
+    throw new Error("Question cannot be empty.");
+  }
+  const safeContextPayload = {
+    question: safeQuestion,
+    organisationOverview: params.orgSummary,
+    selectedFinding: params.primaryFinding ? {
+      ...params.primaryFinding,
+      description: redactSecrets(params.primaryFinding.description, 800),
+      redactedEvidence: redactSecrets(params.primaryFinding.redactedEvidence, 600),
+      remediation: redactSecrets(params.primaryFinding.remediation, 600)
+    } : null,
+    otherOrgFindingsSample: params.relatedFindings.slice(0, 12).map((rf) => ({
+      findingCode: rf.findingCode,
+      repositoryName: rf.repositoryName,
+      title: redactSecrets(rf.title, 160),
+      severity: rf.severity,
+      packageOrFile: redactSecrets(rf.packageOrFile, 160)
+    }))
+  };
+  const systemInstruction = `You are the Commonly Security AI Assistant for software engineering teams.
+STRICT GROUNDING RULES:
+1. Base all facts strictly on the redacted scanner finding and repository metadata provided in the JSON input.
+2. NEVER invent vulnerabilities, CVE numbers, fixed package versions, or source code lines that are not in the context or well-established public advisory facts tied directly to the provided CVE/package. If a fixed version is unknown, state explicitly to check the upstream advisory.
+3. NEVER claim a fix has been verified unless a new scan completed after the fix shows status resolved. Always advise triggering a verification rescan in Commonly Security.
+4. NEVER recommend unsafe shortcuts like disabling TLS, bypassing auth checks, or executing unverified shell commands in production.
+5. Keep secrets redacted and never ask users to paste raw credentials or private keys.
+6. Return all 7 structured fields accurately and concisely.`;
+  const model = "gemini-4-hydrogen";
+  try {
+    const interaction = await withTimeout(
+      ai.interactions.create({
+        model,
+        input: JSON.stringify(safeContextPayload),
+        system_instruction: systemInstruction,
+        generation_config: { thinking_level: "low" },
+        store: false,
+        response_format: {
+          type: "text",
+          mime_type: "application/json",
+          schema: {
+            type: "object",
+            properties: {
+              simpleExplanation: { type: "string" },
+              technicalExplanation: { type: "string" },
+              potentialImpact: { type: "string" },
+              affectedComponent: { type: "string" },
+              recommendedFix: { type: "string" },
+              verificationSteps: { type: "array", items: { type: "string" } },
+              references: { type: "array", items: { type: "string" } }
+            },
+            required: [
+              "simpleExplanation",
+              "technicalExplanation",
+              "potentialImpact",
+              "affectedComponent",
+              "recommendedFix",
+              "verificationSteps",
+              "references"
+            ]
+          }
+        }
+      })
+    );
+    const parsed = JSON.parse(interaction.output_text?.trim() || "{}");
+    return {
+      simpleExplanation: redactSecrets(sanitizePlainText(parsed.simpleExplanation, 900)) || "Unable to generate explanation.",
+      technicalExplanation: redactSecrets(sanitizePlainText(parsed.technicalExplanation, 1200)) || "Technical context unavailable.",
+      potentialImpact: redactSecrets(sanitizePlainText(parsed.potentialImpact, 900)) || "Review repository exposure and downstream dependencies.",
+      affectedComponent: redactSecrets(sanitizePlainText(parsed.affectedComponent, 400)) || params.primaryFinding?.packageOrFile || "Organisation repositories",
+      recommendedFix: redactSecrets(sanitizePlainText(parsed.recommendedFix, 1400)) || params.primaryFinding?.remediation || "Apply vendor patch and verify with a fresh scan.",
+      verificationSteps: Array.isArray(parsed.verificationSteps) ? parsed.verificationSteps.slice(0, 6).map((s) => redactSecrets(sanitizePlainText(s, 300))).filter(Boolean) : ["Apply remediation in source control", "Run a new Commonly verification scan to confirm resolution"],
+      references: Array.isArray(parsed.references) ? parsed.references.slice(0, 6).map((s) => sanitizePlainText(s, 300)).filter(Boolean) : params.primaryFinding?.advisoryUrl ? [params.primaryFinding.advisoryUrl] : [],
+      providerModel: model
+    };
+  } catch (err) {
+    throw new AiUnavailableError(
+      `AI Security Assistant failed to generate a response: ${err instanceof Error ? err.message : "Unknown error"}`
+    );
+  }
+}
+
+// src/services/security/githubService.ts
+import { createHmac, createSign, timingSafeEqual } from "node:crypto";
+function getGitHubAppConfig() {
+  const appId = process.env.GITHUB_APP_ID?.trim() || "";
+  const privateKey = process.env.GITHUB_APP_PRIVATE_KEY?.trim() || "";
+  const webhookSecret = process.env.GITHUB_WEBHOOK_SECRET?.trim() || "";
+  const appSlug = process.env.GITHUB_APP_SLUG?.trim() || null;
+  const configured = Boolean(appId && privateKey && !privateKey.includes("REPLACE_ME"));
+  return {
+    configured,
+    appIdPresent: Boolean(appId),
+    privateKeyPresent: Boolean(privateKey && !privateKey.includes("REPLACE_ME")),
+    webhookSecretPresent: Boolean(webhookSecret && !webhookSecret.includes("REPLACE_ME")),
+    appSlug,
+    installUrl: configured && appSlug ? `https://github.com/apps/${encodeURIComponent(appSlug)}/installations/new` : null
+  };
+}
+function base64Url(input) {
+  return Buffer.from(input).toString("base64").replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
+}
+function createGitHubAppJwt() {
+  const appId = process.env.GITHUB_APP_ID?.trim();
+  const rawKey = process.env.GITHUB_APP_PRIVATE_KEY?.trim();
+  if (!appId || !rawKey) {
+    throw new Error("GitHub App credentials (GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY) are not configured.");
+  }
+  const pemKey = rawKey.replace(/^["']|["']$/g, "").replace(/\\n/g, "\n").replace(/\r\n/g, "\n").trim();
+  const now = Math.floor(Date.now() / 1e3);
+  const header = base64Url(JSON.stringify({ alg: "RS256", typ: "JWT" }));
+  const payload = base64Url(
+    JSON.stringify({
+      iat: now - 60,
+      exp: now + 9 * 60,
+      iss: appId
+    })
+  );
+  const signingInput = `${header}.${payload}`;
+  const signer = createSign("RSA-SHA256");
+  signer.update(signingInput);
+  signer.end();
+  const signature = base64Url(signer.sign(pemKey));
+  return `${signingInput}.${signature}`;
+}
+async function getGitHubInstallationToken(installationId) {
+  const jwt = createGitHubAppJwt();
+  const instRes = await fetch(`https://api.github.com/app/installations/${encodeURIComponent(installationId)}`, {
+    headers: {
+      Accept: "application/vnd.github+json",
+      Authorization: `Bearer ${jwt}`,
+      "X-GitHub-Api-Version": "2022-11-28",
+      "User-Agent": "Commonly-Security"
+    }
+  });
+  let accountLogin;
+  let accountType;
+  if (instRes.ok) {
+    const instJson = await instRes.json();
+    accountLogin = instJson.account?.login;
+    accountType = instJson.account?.type;
+  }
+  const tokenRes = await fetch(
+    `https://api.github.com/app/installations/${encodeURIComponent(installationId)}/access_tokens`,
+    {
+      method: "POST",
+      headers: {
+        Accept: "application/vnd.github+json",
+        Authorization: `Bearer ${jwt}`,
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "Commonly-Security"
+      }
+    }
+  );
+  if (!tokenRes.ok) {
+    const errText = await tokenRes.text().catch(() => "");
+    throw new Error(`GitHub rejected installation token request (${tokenRes.status}): ${errText.slice(0, 160)}`);
+  }
+  const data = await tokenRes.json();
+  return { token: data.token, accountLogin, accountType };
+}
+async function listInstallationRepositories(installationId) {
+  const { token, accountLogin, accountType } = await getGitHubInstallationToken(installationId);
+  const reposRes = await fetch("https://api.github.com/installation/repositories?per_page=100", {
+    headers: {
+      Accept: "application/vnd.github+json",
+      Authorization: `Bearer ${token}`,
+      "X-GitHub-Api-Version": "2022-11-28",
+      "User-Agent": "Commonly-Security"
+    }
+  });
+  if (!reposRes.ok) {
+    throw new Error(`Failed to fetch repositories from GitHub installation (${reposRes.status}).`);
+  }
+  const json = await reposRes.json();
+  const repos = (json.repositories ?? []).map((r) => ({
+    name: r.name,
+    fullName: r.full_name,
+    defaultBranch: r.default_branch || "main",
+    visibility: r.visibility || (r.private ? "private" : "public")
+  }));
+  return {
+    accountLogin: accountLogin || repos[0]?.fullName.split("/")[0] || "github-org",
+    accountType: accountType || "Organization",
+    repositories: repos
+  };
+}
+function verifyGitHubWebhookSignature(rawBody, signatureHeader, secretOverride) {
+  const secret = (secretOverride ?? process.env.GITHUB_WEBHOOK_SECRET ?? "").trim();
+  if (!secret || !signatureHeader || !signatureHeader.startsWith("sha256=")) {
+    return false;
+  }
+  const expectedHex = createHmac("sha256", secret).update(rawBody).digest("hex");
+  const providedHex = signatureHeader.slice("sha256=".length).trim();
+  const expectedBuf = Buffer.from(expectedHex, "hex");
+  const providedBuf = Buffer.from(providedHex, "hex");
+  if (expectedBuf.length === 0 || expectedBuf.length !== providedBuf.length) {
+    return false;
+  }
+  return timingSafeEqual(expectedBuf, providedBuf);
+}
+
+// src/services/security/scannerNormalizer.ts
+import { createHash } from "node:crypto";
+import { execFile } from "node:child_process";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { promisify } from "node:util";
+
+// src/services/security/riskEngine.ts
+function evaluateFindingRisk(input) {
+  const reasons = [];
+  let score = 0;
+  const sevBase = {
+    critical: 44,
+    high: 32,
+    medium: 18,
+    low: 8
+  };
+  const basePts = sevBase[input.severity] ?? 18;
+  score += basePts;
+  reasons.push(`Severity (${input.severity.toUpperCase()}) contributes +${basePts} base points`);
+  if (input.activelyExploited) {
+    score += 20;
+    reasons.push("Known active exploitation observed (+20 urgency)");
+  }
+  if (input.exploitAvailable) {
+    score += 10;
+    reasons.push("Public exploit proof-of-concept available (+10)");
+  }
+  if (input.findingType === "secret") {
+    score += 8;
+    reasons.push("Exposed credential or secret in repository (+8 rotation urgency)");
+  }
+  if (input.environment === "production") {
+    score += 12;
+    reasons.push("Affects a production repository (+12)");
+  } else if (input.environment === "staging") {
+    score += 5;
+    reasons.push("Affects a staging repository (+5)");
+  } else {
+    reasons.push("Internal-only environment (+0)");
+  }
+  if (input.internetExposed) {
+    score += 8;
+    reasons.push("Repository / service is internet-exposed (+8)");
+  } else {
+    reasons.push("No external internet exposure declared (+0)");
+  }
+  const critPts = {
+    critical: 8,
+    high: 5,
+    medium: 2,
+    low: 0
+  };
+  const bPts = critPts[input.businessCriticality] ?? 2;
+  score += bPts;
+  reasons.push(`Business criticality (${input.businessCriticality}) adds +${bPts}`);
+  if (input.hasFix) {
+    score += 3;
+    reasons.push("Upstream fixed version or deterministic patch available (+3 actionability)");
+  } else {
+    reasons.push("No patched package version reported yet \u2014 verify compensating controls");
+  }
+  score = Math.max(0, Math.min(100, Math.round(score)));
+  let bucket = "P4 Low";
+  let recommendedAction = "Accept risk with documented approval";
+  if (score >= 80 || input.severity === "critical" && (input.activelyExploited || input.internetExposed)) {
+    bucket = "P0 Immediate";
+    recommendedAction = "Fix immediately";
+  } else if (score >= 60) {
+    bucket = "P1 Urgent";
+    recommendedAction = "Schedule remediation";
+  } else if (score >= 40) {
+    bucket = "P2 Elevated";
+    recommendedAction = input.hasFix ? "Schedule remediation" : "Investigate further";
+  } else if (score >= 22) {
+    bucket = "P3 Tracked";
+    recommendedAction = input.environment === "production" ? "Investigate further" : "Monitor";
+  } else {
+    bucket = "P4 Low";
+    recommendedAction = input.environment === "internal" && !input.internetExposed ? "Accept risk with documented approval" : "Monitor";
+  }
+  return { score, bucket, recommendedAction, reasons };
+}
+function calculateSecurityHealth(findings, repositoryCount) {
+  const weights = {
+    critical: 15,
+    high: 8,
+    medium: 3,
+    low: 1
+  };
+  const activeCounts = {
+    critical: 0,
+    high: 0,
+    medium: 0,
+    low: 0
+  };
+  for (const f of findings) {
+    if (f.status === "open" || f.status === "in_progress") {
+      activeCounts[f.severity] = (activeCounts[f.severity] || 0) + 1;
+    }
+  }
+  const weightedPoints = activeCounts.critical * weights.critical + activeCounts.high * weights.high + activeCounts.medium * weights.medium + activeCounts.low * weights.low;
+  const formulaDescription = "100 - round((Open Critical*15 + High*8 + Medium*3 + Low*1) / max(1, Connected Repositories) * 1.4)";
+  if (repositoryCount === 0 && findings.length === 0) {
+    return {
+      score: null,
+      statusLabel: "No repositories scanned yet",
+      formulaDescription,
+      weights,
+      activeCounts,
+      weightedDeduction: 0,
+      repositoryCount
+    };
+  }
+  const normalizedDeduction = Math.round(weightedPoints / Math.max(1, repositoryCount) * 1.4);
+  const score = Math.max(0, Math.min(100, 100 - normalizedDeduction));
+  let statusLabel = "Strong posture";
+  if (score < 45) statusLabel = "Critical attention required";
+  else if (score < 70) statusLabel = "Elevated risk";
+  else if (score < 88) statusLabel = "Moderate posture";
+  return {
+    score,
+    statusLabel,
+    formulaDescription,
+    weights,
+    activeCounts,
+    weightedDeduction: normalizedDeduction,
+    repositoryCount
+  };
+}
+
+// src/services/security/scannerNormalizer.ts
+var execFileAsync = promisify(execFile);
+function normalizeSeverity(raw) {
+  const s = String(raw || "").trim().toLowerCase();
+  if (s === "critical") return "critical";
+  if (s === "high") return "high";
+  if (s === "medium" || s === "moderate") return "medium";
+  return "low";
+}
+function makeFingerprint(parts) {
+  return createHash("sha256").update(parts.map((p) => (p ?? "").trim().toLowerCase()).join("|")).digest("hex").slice(0, 32);
+}
+function mapCvssSeverity(scoreRaw) {
+  const num = Number(scoreRaw);
+  if (!Number.isFinite(num)) return "medium";
+  if (num >= 9) return "critical";
+  if (num >= 7) return "high";
+  if (num >= 4) return "medium";
+  return "low";
+}
+function normalizeTrivyReport(report, repoCtx) {
+  if (!report || typeof report !== "object") return [];
+  const results = report.Results;
+  if (!Array.isArray(results)) return [];
+  const normalized = [];
+  for (const r of results) {
+    if (!r || typeof r !== "object") continue;
+    const target = sanitizePlainText(r.Target, 240) || "repository";
+    const vulns = r.Vulnerabilities;
+    if (Array.isArray(vulns)) {
+      for (const v of vulns) {
+        if (!v || typeof v !== "object") continue;
+        const item = v;
+        const cveId = sanitizePlainText(item.VulnerabilityID, 60) || null;
+        const pkgName = sanitizePlainText(item.PkgName, 140) || target;
+        const installedVersion = sanitizePlainText(item.InstalledVersion, 80) || null;
+        const fixedVersion = sanitizePlainText(item.FixedVersion, 80) || null;
+        const severity = normalizeSeverity(item.Severity);
+        const title = sanitizePlainText(item.Title, 180) || `${cveId || "Dependency vulnerability"} in ${pkgName}`;
+        const description = redactSecrets(sanitizePlainText(item.Description, 900)) || `Trivy detected a ${severity} vulnerability in ${pkgName}${installedVersion ? `@${installedVersion}` : ""}.`;
+        const advisoryUrl = sanitizePlainText(item.PrimaryURL, 300) || null;
+        const cisaKev = Boolean(item.CweIDs && String(item.SeveritySource || "").includes("kev"));
+        const exploitAvailable = Boolean(
+          String(item.Description || "").toLowerCase().includes("exploit") || cisaKev
+        );
+        const risk = evaluateFindingRisk({
+          severity,
+          exploitAvailable,
+          activelyExploited: cisaKev,
+          environment: repoCtx.environment,
+          internetExposed: repoCtx.internetExposed,
+          hasFix: Boolean(fixedVersion),
+          businessCriticality: repoCtx.businessCriticality,
+          findingType: "vulnerability"
+        });
+        normalized.push({
+          fingerprint: makeFingerprint([repoCtx.repoFullName, "trivy", "vuln", target, pkgName, cveId]),
+          sourceScanner: "trivy",
+          findingType: "vulnerability",
+          title,
+          severity,
+          cveId,
+          advisoryUrl,
+          packageOrFile: `${pkgName} (${target})`,
+          installedVersion,
+          fixedVersion,
+          description,
+          redactedEvidence: redactSecrets(
+            `Manifest: ${target} | Package: ${pkgName} | Installed: ${installedVersion ?? "unknown"} | Fixed: ${fixedVersion ?? "none reported"}`
+          ),
+          remediation: fixedVersion ? `Upgrade ${pkgName} from ${installedVersion ?? "current"} to ${fixedVersion} or newer, update the lockfile, and trigger a verification rescan.` : `Review usage of ${pkgName} in ${target}, apply vendor mitigations or restrict untrusted input until a fixed release is published.`,
+          exploitAvailable,
+          activelyExploited: cisaKev,
+          filePath: target,
+          lineNumber: null,
+          priorityScore: risk.score,
+          priorityBucket: risk.bucket,
+          priorityAction: risk.recommendedAction,
+          priorityReasons: risk.reasons
+        });
+      }
+    }
+    const secrets = r.Secrets;
+    if (Array.isArray(secrets)) {
+      for (const s of secrets) {
+        if (!s || typeof s !== "object") continue;
+        const item = s;
+        const ruleId = sanitizePlainText(item.RuleID, 80) || "secret-rule";
+        const severity = normalizeSeverity(item.Severity || "high");
+        const line = typeof item.StartLine === "number" ? item.StartLine : null;
+        const matchSample = typeof item.Match === "string" ? maskSecretSample(item.Match) : "[REDACTED]";
+        const title = sanitizePlainText(item.Title, 180) || `Exposed secret detected (${ruleId})`;
+        const risk = evaluateFindingRisk({
+          severity,
+          exploitAvailable: true,
+          activelyExploited: false,
+          environment: repoCtx.environment,
+          internetExposed: repoCtx.internetExposed,
+          hasFix: true,
+          businessCriticality: repoCtx.businessCriticality,
+          findingType: "secret"
+        });
+        normalized.push({
+          fingerprint: makeFingerprint([repoCtx.repoFullName, "trivy", "secret", target, ruleId, String(line ?? 0)]),
+          sourceScanner: "trivy",
+          findingType: "secret",
+          title,
+          severity,
+          cveId: null,
+          advisoryUrl: null,
+          packageOrFile: target,
+          installedVersion: null,
+          fixedVersion: null,
+          description: redactSecrets(
+            `Trivy Secret Scanner matched rule "${ruleId}" in ${target}${line ? ` at line ${line}` : ""}. Credential material is redacted.`
+          ),
+          redactedEvidence: `File: ${target}${line ? `:${line}` : ""} | Rule: ${ruleId} | Match: ${matchSample}`,
+          remediation: "1) Revoke and rotate the exposed credential immediately with its provider. 2) Remove it from source control and move it to server-side environment secrets. 3) Re-run scan to verify removal.",
+          exploitAvailable: true,
+          activelyExploited: false,
+          filePath: target,
+          lineNumber: line,
+          priorityScore: risk.score,
+          priorityBucket: risk.bucket,
+          priorityAction: risk.recommendedAction,
+          priorityReasons: risk.reasons
+        });
+      }
+    }
+    const misconfigs = r.Misconfigurations;
+    if (Array.isArray(misconfigs)) {
+      for (const m of misconfigs) {
+        if (!m || typeof m !== "object") continue;
+        const item = m;
+        if (String(item.Status || "").toUpperCase() === "PASS") continue;
+        const checkId = sanitizePlainText(item.ID || item.AVDID, 80) || "MISCONF";
+        const severity = normalizeSeverity(item.Severity || "medium");
+        const title = sanitizePlainText(item.Title, 180) || `Infrastructure misconfiguration (${checkId})`;
+        const description = redactSecrets(sanitizePlainText(item.Description || item.Message, 900)) || `Trivy flagged configuration check ${checkId} in ${target}.`;
+        const resolution = redactSecrets(sanitizePlainText(item.Resolution, 600)) || `Harden configuration in ${target} according to check ${checkId}.`;
+        const risk = evaluateFindingRisk({
+          severity,
+          exploitAvailable: false,
+          activelyExploited: false,
+          environment: repoCtx.environment,
+          internetExposed: repoCtx.internetExposed,
+          hasFix: true,
+          businessCriticality: repoCtx.businessCriticality,
+          findingType: "misconfiguration"
+        });
+        normalized.push({
+          fingerprint: makeFingerprint([repoCtx.repoFullName, "trivy", "misconfig", target, checkId]),
+          sourceScanner: "trivy",
+          findingType: "misconfiguration",
+          title,
+          severity,
+          cveId: checkId,
+          advisoryUrl: sanitizePlainText(item.PrimaryURL, 300) || null,
+          packageOrFile: target,
+          installedVersion: null,
+          fixedVersion: null,
+          description,
+          redactedEvidence: redactSecrets(`Config file: ${target} | Check: ${checkId} | ${sanitizePlainText(item.Message, 220)}`),
+          remediation: resolution,
+          exploitAvailable: false,
+          activelyExploited: false,
+          filePath: target,
+          lineNumber: null,
+          priorityScore: risk.score,
+          priorityBucket: risk.bucket,
+          priorityAction: risk.recommendedAction,
+          priorityReasons: risk.reasons
+        });
+      }
+    }
+  }
+  return normalized;
+}
+function normalizeOsvReport(report, repoCtx) {
+  if (!report || typeof report !== "object") return [];
+  const results = report.results;
+  if (!Array.isArray(results)) return [];
+  const normalized = [];
+  for (const res of results) {
+    if (!res || typeof res !== "object") continue;
+    const sourcePath = sanitizePlainText(res.source?.path, 240) || "lockfile";
+    const packages = res.packages;
+    if (!Array.isArray(packages)) continue;
+    for (const pkgEntry of packages) {
+      if (!pkgEntry || typeof pkgEntry !== "object") continue;
+      const pkgMeta = pkgEntry.package ?? {};
+      const pkgName = sanitizePlainText(pkgMeta.name, 140) || "unknown-package";
+      const installedVersion = sanitizePlainText(pkgMeta.version, 80) || null;
+      const vulns = pkgEntry.vulnerabilities;
+      if (!Array.isArray(vulns)) continue;
+      for (const v of vulns) {
+        if (!v || typeof v !== "object") continue;
+        const item = v;
+        const id = sanitizePlainText(item.id, 60) || "OSV-UNKNOWN";
+        const aliases = Array.isArray(item.aliases) ? item.aliases.map((a) => String(a)) : [];
+        const cveId = aliases.find((a) => a.startsWith("CVE-")) ?? id;
+        const summary = sanitizePlainText(item.summary, 180) || `${cveId} affecting ${pkgName}`;
+        const details = redactSecrets(sanitizePlainText(item.details, 900)) || summary;
+        let fixedVersion = null;
+        if (Array.isArray(item.affected)) {
+          for (const aff of item.affected) {
+            if (!Array.isArray(aff?.ranges)) continue;
+            for (const rng of aff.ranges) {
+              if (!Array.isArray(rng?.events)) continue;
+              for (const ev of rng.events) {
+                if (typeof ev?.fixed === "string" && ev.fixed.trim()) {
+                  fixedVersion = sanitizePlainText(ev.fixed, 80);
+                  break;
+                }
+              }
+              if (fixedVersion) break;
+            }
+            if (fixedVersion) break;
+          }
+        }
+        const dbSpec = item.database_specific ?? {};
+        const severity = dbSpec.severity ? normalizeSeverity(dbSpec.severity) : mapCvssSeverity(item.severity?.[0]?.score);
+        const refs = Array.isArray(item.references) ? item.references.find((r) => r?.url)?.url ?? null : null;
+        const risk = evaluateFindingRisk({
+          severity,
+          exploitAvailable: Boolean(details.toLowerCase().includes("exploit")),
+          activelyExploited: false,
+          environment: repoCtx.environment,
+          internetExposed: repoCtx.internetExposed,
+          hasFix: Boolean(fixedVersion),
+          businessCriticality: repoCtx.businessCriticality,
+          findingType: "vulnerability"
+        });
+        normalized.push({
+          fingerprint: makeFingerprint([repoCtx.repoFullName, "osv-scanner", sourcePath, pkgName, cveId]),
+          sourceScanner: "osv-scanner",
+          findingType: "vulnerability",
+          title: summary,
+          severity,
+          cveId,
+          advisoryUrl: refs ? sanitizePlainText(refs, 300) : `https://osv.dev/vulnerability/${encodeURIComponent(id)}`,
+          packageOrFile: `${pkgName} (${sourcePath})`,
+          installedVersion,
+          fixedVersion,
+          description: details,
+          redactedEvidence: redactSecrets(
+            `Lockfile: ${sourcePath} | Package: ${pkgName} | Installed: ${installedVersion ?? "unknown"} | Advisory: ${id}`
+          ),
+          remediation: fixedVersion ? `Upgrade ${pkgName} to ${fixedVersion} or later in ${sourcePath} and regenerate lockfile.` : `Review ${cveId} advisory notes for ${pkgName} and apply recommended workaround.`,
+          exploitAvailable: Boolean(details.toLowerCase().includes("exploit")),
+          activelyExploited: false,
+          filePath: sourcePath,
+          lineNumber: null,
+          priorityScore: risk.score,
+          priorityBucket: risk.bucket,
+          priorityAction: risk.recommendedAction,
+          priorityReasons: risk.reasons
+        });
+      }
+    }
+  }
+  return normalized;
+}
+async function detectScannerBinaries() {
+  const trivyBinary = process.env.TRIVY_PATH?.trim() || "trivy";
+  const osvBinary = process.env.OSV_SCANNER_PATH?.trim() || "osv-scanner";
+  const checkBin = async (bin, args) => {
+    try {
+      await execFileAsync(bin, args, { timeout: 3e3, shell: false });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const [trivyAvailable, osvAvailable] = await Promise.all([
+    checkBin(trivyBinary, ["--version"]),
+    checkBin(osvBinary, ["--version"])
+  ]);
+  return { trivyAvailable, trivyBinary, osvAvailable, osvBinary };
+}
+async function runIsolatedScannersOnGitUrl(params) {
+  const availability = await detectScannerBinaries();
+  if (!availability.trivyAvailable && !availability.osvAvailable) {
+    throw new Error(
+      "Real scanner binaries (trivy / osv-scanner) are not installed on this host. Install Trivy and OSV-Scanner or use Demonstration Mode."
+    );
+  }
+  const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "commonly-scan-"));
+  const repoDir = path.join(tmpRoot, "repo");
+  try {
+    await execFileAsync(
+      "git",
+      [
+        "-c",
+        "core.hooksPath=/dev/null",
+        "clone",
+        "--depth",
+        "1",
+        "--branch",
+        params.branch || "main",
+        "--single-branch",
+        params.cloneUrlWithOptionalToken,
+        repoDir
+      ],
+      {
+        timeout: 45e3,
+        shell: false,
+        env: {
+          PATH: process.env.PATH || "",
+          GIT_TERMINAL_PROMPT: "0",
+          HOME: tmpRoot
+        }
+      }
+    );
+    const findings = [];
+    const ranScanners = [];
+    const notes = [];
+    if (availability.trivyAvailable) {
+      const trivyOut = path.join(tmpRoot, "trivy.json");
+      await execFileAsync(
+        availability.trivyBinary,
+        [
+          "fs",
+          "--scanners",
+          "vuln,secret,misconfig",
+          "--format",
+          "json",
+          "--output",
+          trivyOut,
+          "--quiet",
+          repoDir
+        ],
+        {
+          timeout: 6e4,
+          shell: false,
+          env: { PATH: process.env.PATH || "", HOME: tmpRoot }
+        }
+      );
+      const raw = JSON.parse(await fs.readFile(trivyOut, "utf8"));
+      findings.push(...normalizeTrivyReport(raw, params.repoCtx));
+      ranScanners.push("trivy");
+    } else {
+      notes.push("Trivy binary not found on host; skipped.");
+    }
+    if (availability.osvAvailable) {
+      try {
+        const osvRes = await execFileAsync(
+          availability.osvBinary,
+          ["scan", "source", "--format", "json", "-r", repoDir],
+          {
+            timeout: 6e4,
+            shell: false,
+            env: { PATH: process.env.PATH || "", HOME: tmpRoot },
+            maxBuffer: 10 * 1024 * 1024
+          }
+        );
+        const parsedOsv = JSON.parse(osvRes.stdout || "{}");
+        findings.push(...normalizeOsvReport(parsedOsv, params.repoCtx));
+        ranScanners.push("osv-scanner");
+      } catch (err) {
+        const execErr = err;
+        if (execErr.stdout && execErr.stdout.trim().startsWith("{")) {
+          const parsedOsv = JSON.parse(execErr.stdout);
+          findings.push(...normalizeOsvReport(parsedOsv, params.repoCtx));
+          ranScanners.push("osv-scanner");
+        } else {
+          notes.push("OSV-Scanner execution reported an error without JSON output.");
+        }
+      }
+    } else {
+      notes.push("OSV-Scanner binary not found on host; skipped.");
+    }
+    return { findings, ranScanners, notes };
+  } finally {
+    await fs.rm(tmpRoot, { recursive: true, force: true }).catch(() => void 0);
+  }
+}
+function generateDemoScanFindings(repoCtx) {
+  const sampleTrivyPayload = {
+    Results: [
+      {
+        Target: "package-lock.json",
+        Vulnerabilities: [
+          {
+            VulnerabilityID: "CVE-2024-4068",
+            PkgName: "braces",
+            InstalledVersion: "3.0.2",
+            FixedVersion: "3.0.3",
+            Severity: "HIGH",
+            Title: "Uncontrolled resource consumption in braces",
+            Description: "Passing unbalanced braces to braces.expand can cause excessive memory consumption and ReDoS under untrusted path glob patterns.",
+            PrimaryURL: "https://avd.aquasec.com/nvd/cve-2024-4068"
+          },
+          {
+            VulnerabilityID: "CVE-2024-39338",
+            PkgName: "axios",
+            InstalledVersion: "1.6.8",
+            FixedVersion: "1.7.4",
+            Severity: "HIGH",
+            Title: "Server-Side Request Forgery via unexpected URL parsing in axios",
+            Description: "Specially crafted protocol-relative URLs passed to axios may bypass host checks and leak credentials on internal networks.",
+            PrimaryURL: "https://avd.aquasec.com/nvd/cve-2024-39338"
+          }
+        ]
+      },
+      {
+        Target: "Dockerfile",
+        Misconfigurations: [
+          {
+            ID: "AVD-DS-0002",
+            Severity: "HIGH",
+            Status: "FAIL",
+            Title: "Container image runs as root user",
+            Message: "Specify at least 1 USER command in Dockerfile with non-root user as argument.",
+            Description: "Running containers as root increases blast radius if an application vulnerability allows command execution.",
+            Resolution: "Add a dedicated non-root user (USER node) before the ENTRYPOINT/CMD directive.",
+            PrimaryURL: "https://avd.aquasec.com/misconfig/ds002"
+          }
+        ]
+      },
+      {
+        Target: "src/config/webhook.ts",
+        Secrets: [
+          {
+            RuleID: "generic-api-key",
+            Severity: "CRITICAL",
+            Title: "Hardcoded webhook signing token in repository config",
+            StartLine: 18,
+            Match: "whsec_demo99a8b7c6d5e4f321"
+          }
+        ]
+      }
+    ]
+  };
+  const sampleOsvPayload = {
+    results: [
+      {
+        source: { path: "apps/api/package-lock.json" },
+        packages: [
+          {
+            package: { name: "express", version: "4.18.2" },
+            vulnerabilities: [
+              {
+                id: "GHSA-rv95-896h-c2vc",
+                aliases: ["CVE-2024-29041"],
+                summary: "Open Redirect in Express response.location / res.redirect",
+                details: "Versions of Express prior to 4.19.2 allow maliciously crafted URLs in res.redirect to redirect users to untrusted domains.",
+                database_specific: { severity: "MEDIUM" },
+                affected: [{ ranges: [{ events: [{ fixed: "4.19.2" }] }] }],
+                references: [{ url: "https://github.com/expressjs/express/security/advisories/GHSA-rv95-896h-c2vc" }]
+              }
+            ]
+          },
+          {
+            package: { name: "semver", version: "6.3.0" },
+            vulnerabilities: [
+              {
+                id: "GHSA-c2qf-rxjj-qqgw",
+                aliases: ["CVE-2022-25883"],
+                summary: "Regular Expression Denial of Service (ReDoS) in semver",
+                details: "Versions of semver before 7.5.2 (and 6.3.1) are vulnerable to ReDoS when parsing untrusted long version strings.",
+                database_specific: { severity: "LOW" },
+                affected: [{ ranges: [{ events: [{ fixed: "6.3.1" }] }] }],
+                references: [{ url: "https://github.com/advisories/GHSA-c2qf-rxjj-qqgw" }]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  };
+  const trivyFindings = normalizeTrivyReport(sampleTrivyPayload, repoCtx);
+  const osvFindings = normalizeOsvReport(sampleOsvPayload, repoCtx);
+  const combined = [...trivyFindings, ...osvFindings];
+  if (repoCtx.businessCriticality === "critical") {
+    const extraTrivy = normalizeTrivyReport(
+      {
+        Results: [
+          {
+            Target: "requirements.txt",
+            Vulnerabilities: [
+              {
+                VulnerabilityID: "CVE-2024-24790",
+                PkgName: "cryptography",
+                InstalledVersion: "41.0.3",
+                FixedVersion: "42.0.4",
+                Severity: "CRITICAL",
+                SeveritySource: "nvd-kev",
+                CweIDs: ["CWE-327"],
+                Title: "NULL pointer / cryptographic validation bypass in cryptography package",
+                Description: "Public exploit techniques exist for malformed PKCS12 handling in outdated cryptography versions.",
+                PrimaryURL: "https://avd.aquasec.com/nvd/cve-2024-24790"
+              }
+            ]
+          }
+        ]
+      },
+      repoCtx
+    );
+    combined.unshift(...extraTrivy);
+  }
+  return combined;
+}
+
+// src/services/security/securityStore.ts
+import { and as and2, desc, eq as eq2, ilike, inArray, or, sql } from "drizzle-orm";
+function slugify(name) {
+  const base = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "").slice(0, 36);
+  const rand = Math.random().toString(36).slice(2, 7);
+  return `${base || "workspace"}-${rand}`;
+}
+async function logAuditEvent(params) {
+  await db.insert(auditLogs).values({
+    orgId: params.orgId,
+    actorUserId: params.actorUserId ?? null,
+    actorEmail: sanitizePlainText(params.actorEmail, 140) || "system",
+    action: sanitizePlainText(params.action, 100),
+    resourceType: sanitizePlainText(params.resourceType, 60),
+    resourceId: String(params.resourceId).slice(0, 80),
+    detailsJson: JSON.stringify(params.details ?? {})
+  });
+}
+async function listUserMemberships(userId) {
+  return db.select({
+    orgId: organisations.id,
+    orgName: organisations.name,
+    slug: organisations.slug,
+    industry: organisations.industry,
+    sizeBand: organisations.sizeBand,
+    onboardingCompleted: organisations.onboardingCompleted,
+    role: organisationMemberships.role
+  }).from(organisationMemberships).innerJoin(organisations, eq2(organisationMemberships.orgId, organisations.id)).where(
+    and2(
+      eq2(organisationMemberships.userId, userId),
+      eq2(organisationMemberships.status, "active")
+    )
+  ).orderBy(organisations.id);
+}
+async function createWorkspaceForUser(params) {
+  const cleanName = sanitizePlainText(params.companyName, 120);
+  if (!cleanName || cleanName.length < 2) {
+    throw new Error("Company name must be at least 2 characters.");
+  }
+  const [org] = await db.insert(organisations).values({
+    name: cleanName,
+    slug: slugify(cleanName),
+    industry: sanitizePlainText(params.industry, 80) || "SaaS / Software",
+    sizeBand: sanitizePlainText(params.sizeBand, 40) || "11-50",
+    onboardingCompleted: true,
+    settingsJson: JSON.stringify({
+      autoScanOnPush: true,
+      severityThreshold: "high",
+      retentionDays: 90
+    })
+  }).returning();
+  await db.insert(organisationMemberships).values({
+    orgId: org.id,
+    userId: params.userId,
+    invitedEmail: params.userEmail.toLowerCase(),
+    role: "admin",
+    status: "active"
+  });
+  await db.update(users).set({ activeOrgId: org.id, updatedAt: /* @__PURE__ */ new Date() }).where(eq2(users.id, params.userId));
+  await logAuditEvent({
+    orgId: org.id,
+    actorUserId: params.userId,
+    actorEmail: params.userEmail,
+    action: "organisation.created",
+    resourceType: "organisation",
+    resourceId: org.id,
+    details: { name: org.name, seedDemo: params.seedDemo }
+  });
+  if (params.seedDemo) {
+    await setupDemoWorkspace(org.id, params.userId, params.userEmail);
+  }
+  return org;
+}
+async function setupDemoWorkspace(orgId, userId, userEmail) {
+  const existingDemos = await db.select({ id: repositories.id }).from(repositories).where(and2(eq2(repositories.orgId, orgId), eq2(repositories.isDemo, true)));
+  if (existingDemos.length > 0) {
+    return { alreadySeeded: true, repositoryCount: existingDemos.length };
+  }
+  const [demoInstall] = await db.insert(githubInstallations).values({
+    orgId,
+    installationId: `demo-inst-${orgId}`,
+    accountLogin: "commonly-demo-org",
+    accountType: "Organization",
+    permissionsJson: JSON.stringify({ contents: "read", metadata: "read", pull_requests: "read" }),
+    status: "demo",
+    isDemo: true,
+    connectedByUserId: userId
+  }).returning();
+  const demoRepos = [
+    {
+      name: "billing-core-api",
+      fullName: "commonly-demo-org/billing-core-api",
+      environment: "production",
+      internetExposed: true,
+      businessCriticality: "critical"
+    },
+    {
+      name: "customer-portal-web",
+      fullName: "commonly-demo-org/customer-portal-web",
+      environment: "production",
+      internetExposed: true,
+      businessCriticality: "high"
+    },
+    {
+      name: "internal-etl-worker",
+      fullName: "commonly-demo-org/internal-etl-worker",
+      environment: "internal",
+      internetExposed: false,
+      businessCriticality: "medium"
+    }
+  ];
+  for (const r of demoRepos) {
+    const [repo] = await db.insert(repositories).values({
+      orgId,
+      installationId: demoInstall.id,
+      name: r.name,
+      fullName: r.fullName,
+      defaultBranch: "main",
+      visibility: "private",
+      environment: r.environment,
+      internetExposed: r.internetExposed,
+      businessCriticality: r.businessCriticality,
+      isDemo: true,
+      status: "active"
+    }).returning();
+    await executeDemoScanForRepo({
+      orgId,
+      repositoryId: repo.id,
+      userId,
+      userEmail
+    });
+  }
+  return { alreadySeeded: false, repositoryCount: demoRepos.length };
+}
+async function persistNormalizedScanFindings(params) {
+  const { orgId, repositoryId, scanJobId, findings, isDemo } = params;
+  const now = /* @__PURE__ */ new Date();
+  const seenFingerprints = [];
+  for (const item of findings) {
+    seenFingerprints.push(item.fingerprint);
+    const [existing] = await db.select().from(securityFindings).where(
+      and2(
+        eq2(securityFindings.orgId, orgId),
+        eq2(securityFindings.fingerprint, item.fingerprint)
+      )
+    ).limit(1);
+    let findingId;
+    if (existing) {
+      const nextStatus = existing.status === "resolved" ? "open" : existing.status;
+      const [updated] = await db.update(securityFindings).set({
+        title: item.title,
+        severity: item.severity,
+        fixedVersion: item.fixedVersion,
+        description: item.description,
+        redactedEvidence: item.redactedEvidence,
+        remediation: item.remediation,
+        exploitAvailable: item.exploitAvailable,
+        activelyExploited: item.activelyExploited,
+        priorityScore: item.priorityScore,
+        priorityBucket: item.priorityBucket,
+        priorityAction: item.priorityAction,
+        priorityReasonsJson: JSON.stringify(item.priorityReasons),
+        status: nextStatus,
+        resolvedAt: nextStatus === "open" ? null : existing.resolvedAt,
+        lastDetectedAt: now,
+        updatedAt: now
+      }).where(and2(eq2(securityFindings.id, existing.id), eq2(securityFindings.orgId, orgId))).returning();
+      findingId = updated.id;
+    } else {
+      const shortCode = `CMN-${item.sourceScanner === "trivy" ? "TRV" : "OSV"}-${item.fingerprint.slice(0, 6).toUpperCase()}`;
+      const defaultDueDays = item.severity === "critical" ? 3 : item.severity === "high" ? 14 : 30;
+      const due = new Date(Date.now() + defaultDueDays * 864e5).toISOString().slice(0, 10);
+      const [inserted] = await db.insert(securityFindings).values({
+        orgId,
+        repositoryId,
+        findingCode: shortCode,
+        fingerprint: item.fingerprint,
+        sourceScanner: item.sourceScanner,
+        findingType: item.findingType,
+        title: item.title,
+        severity: item.severity,
+        cveId: item.cveId,
+        advisoryUrl: item.advisoryUrl,
+        packageOrFile: item.packageOrFile,
+        installedVersion: item.installedVersion,
+        fixedVersion: item.fixedVersion,
+        description: item.description,
+        redactedEvidence: item.redactedEvidence,
+        remediation: item.remediation,
+        exploitAvailable: item.exploitAvailable,
+        activelyExploited: item.activelyExploited,
+        priorityScore: item.priorityScore,
+        priorityBucket: item.priorityBucket,
+        priorityAction: item.priorityAction,
+        priorityReasonsJson: JSON.stringify(item.priorityReasons),
+        status: "open",
+        dueDate: due,
+        isDemo,
+        firstDetectedAt: now,
+        lastDetectedAt: now
+      }).returning();
+      findingId = inserted.id;
+      if (item.severity === "critical" || item.severity === "high") {
+        await db.insert(notifications).values({
+          orgId,
+          userId: null,
+          title: `${item.severity.toUpperCase()} finding: ${item.title.slice(0, 80)}`,
+          body: `Detected by ${item.sourceScanner} in ${item.packageOrFile}.${isDemo ? " (Demonstration Mode)" : ""}`,
+          severity: item.severity
+        });
+      }
+    }
+    await db.insert(findingOccurrences).values({
+      orgId,
+      findingId,
+      scanJobId,
+      filePath: item.filePath,
+      lineNumber: item.lineNumber,
+      snippetRedacted: redactSecrets(item.redactedEvidence, 400),
+      detectedAt: now
+    });
+  }
+  const activeInRepo = await db.select().from(securityFindings).where(
+    and2(
+      eq2(securityFindings.orgId, orgId),
+      eq2(securityFindings.repositoryId, repositoryId),
+      eq2(securityFindings.isDemo, isDemo),
+      inArray(securityFindings.status, ["open", "in_progress"])
+    )
+  );
+  const seenSet = new Set(seenFingerprints);
+  let verifiedResolvedCount = 0;
+  for (const prev of activeInRepo) {
+    if (!seenSet.has(prev.fingerprint)) {
+      await db.update(securityFindings).set({ status: "resolved", resolvedAt: now, updatedAt: now }).where(and2(eq2(securityFindings.id, prev.id), eq2(securityFindings.orgId, orgId)));
+      verifiedResolvedCount++;
+    }
+  }
+  for (const scanner of params.scannersRun) {
+    const countForScanner = findings.filter((f) => f.sourceScanner === scanner).length;
+    await db.insert(scanResults).values({
+      orgId,
+      scanJobId,
+      repositoryId,
+      scanner,
+      rawSummaryJson: JSON.stringify({
+        isDemo,
+        findingsCount: countForScanner,
+        scanners: [scanner]
+      }),
+      findingsCount: countForScanner
+    });
+  }
+  return {
+    totalFindings: findings.length,
+    critical: findings.filter((f) => f.severity === "critical").length,
+    high: findings.filter((f) => f.severity === "high").length,
+    medium: findings.filter((f) => f.severity === "medium").length,
+    low: findings.filter((f) => f.severity === "low").length,
+    verifiedResolvedCount
+  };
+}
+async function executeDemoScanForRepo(params) {
+  const [repo] = await db.select().from(repositories).where(and2(eq2(repositories.id, params.repositoryId), eq2(repositories.orgId, params.orgId))).limit(1);
+  if (!repo) {
+    throw new Error("Repository not found in your organisation.");
+  }
+  const startedAt = /* @__PURE__ */ new Date();
+  const [job] = await db.insert(scanJobs).values({
+    orgId: params.orgId,
+    repositoryId: repo.id,
+    scanner: "combined",
+    status: "running",
+    trigger: "demo",
+    isDemo: true,
+    startedAt,
+    createdByUserId: params.userId ?? null
+  }).returning();
+  const demoFindings = generateDemoScanFindings({
+    repoFullName: repo.fullName,
+    environment: repo.environment || "production",
+    internetExposed: repo.internetExposed,
+    businessCriticality: repo.businessCriticality || "high"
+  });
+  const summary = await persistNormalizedScanFindings({
+    orgId: params.orgId,
+    repositoryId: repo.id,
+    scanJobId: job.id,
+    scannersRun: ["trivy", "osv-scanner"],
+    findings: demoFindings,
+    isDemo: true,
+    actorUserId: params.userId,
+    actorEmail: params.userEmail
+  });
+  const completedAt = /* @__PURE__ */ new Date();
+  const durationMs = Math.max(420, completedAt.getTime() - startedAt.getTime());
+  const [completedJob] = await db.update(scanJobs).set({
+    status: "completed",
+    completedAt,
+    durationMs,
+    summaryJson: JSON.stringify({ ...summary, mode: "demonstration", note: "Sample Trivy + OSV-Scanner output" })
+  }).where(and2(eq2(scanJobs.id, job.id), eq2(scanJobs.orgId, params.orgId))).returning();
+  await db.update(repositories).set({ lastScanAt: completedAt, updatedAt: completedAt }).where(and2(eq2(repositories.id, repo.id), eq2(repositories.orgId, params.orgId)));
+  await logAuditEvent({
+    orgId: params.orgId,
+    actorUserId: params.userId,
+    actorEmail: params.userEmail,
+    action: "scan.demo_completed",
+    resourceType: "repository",
+    resourceId: repo.id,
+    details: { repo: repo.fullName, scanJobId: job.id, ...summary }
+  });
+  return completedJob;
+}
+async function triggerRealOrImportedScan(params) {
+  const [repo] = await db.select().from(repositories).where(and2(eq2(repositories.id, params.repositoryId), eq2(repositories.orgId, params.orgId))).limit(1);
+  if (!repo) {
+    throw new Error("Repository not found in your organisation.");
+  }
+  const startedAt = /* @__PURE__ */ new Date();
+  const [job] = await db.insert(scanJobs).values({
+    orgId: params.orgId,
+    repositoryId: repo.id,
+    scanner: "combined",
+    status: "running",
+    trigger: params.trigger ?? "manual",
+    isDemo: false,
+    startedAt,
+    createdByUserId: params.userId
+  }).returning();
+  const repoCtx = {
+    repoFullName: repo.fullName,
+    environment: repo.environment || "production",
+    internetExposed: repo.internetExposed,
+    businessCriticality: repo.businessCriticality || "high"
+  };
+  try {
+    let findings = [];
+    let ranScanners = [];
+    let notes = [];
+    if (params.trivyJson || params.osvJson) {
+      if (params.trivyJson) {
+        findings.push(...normalizeTrivyReport(params.trivyJson, repoCtx));
+        ranScanners.push("trivy");
+      }
+      if (params.osvJson) {
+        findings.push(...normalizeOsvReport(params.osvJson, repoCtx));
+        ranScanners.push("osv-scanner");
+      }
+      notes.push("Ingested verified Trivy/OSV JSON report.");
+    } else {
+      const ghConfig = getGitHubAppConfig();
+      const availability = await detectScannerBinaries();
+      if (!availability.trivyAvailable && !availability.osvAvailable) {
+        throw new Error(
+          "Scanner binaries (trivy / osv-scanner) are not installed on this server runtime. Either install them, upload Trivy/OSV JSON output, or explicitly run a Demonstration Mode scan."
+        );
+      }
+      let cloneUrl = `https://github.com/${repo.fullName}.git`;
+      if (repo.installationId && ghConfig.configured) {
+        const [inst] = await db.select().from(githubInstallations).where(
+          and2(
+            eq2(githubInstallations.id, repo.installationId),
+            eq2(githubInstallations.orgId, params.orgId),
+            eq2(githubInstallations.isDemo, false)
+          )
+        ).limit(1);
+        if (inst) {
+          const { token } = await getGitHubInstallationToken(inst.installationId);
+          cloneUrl = `https://x-access-token:${token}@github.com/${repo.fullName}.git`;
+        }
+      } else if (repo.visibility === "private") {
+        throw new Error(
+          "Private repository requires configured GitHub App credentials (GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY) or uploading scanner JSON."
+        );
+      }
+      const execRes = await runIsolatedScannersOnGitUrl({
+        cloneUrlWithOptionalToken: cloneUrl,
+        branch: repo.defaultBranch,
+        repoCtx
+      });
+      findings = execRes.findings;
+      ranScanners = execRes.ranScanners;
+      notes = execRes.notes;
+    }
+    const summary = await persistNormalizedScanFindings({
+      orgId: params.orgId,
+      repositoryId: repo.id,
+      scanJobId: job.id,
+      scannersRun: ranScanners,
+      findings,
+      isDemo: false,
+      actorUserId: params.userId,
+      actorEmail: params.userEmail
+    });
+    const completedAt = /* @__PURE__ */ new Date();
+    const durationMs = Math.max(100, completedAt.getTime() - startedAt.getTime());
+    const [completedJob] = await db.update(scanJobs).set({
+      status: "completed",
+      completedAt,
+      durationMs,
+      summaryJson: JSON.stringify({ ...summary, ranScanners, notes, mode: "real" })
+    }).where(and2(eq2(scanJobs.id, job.id), eq2(scanJobs.orgId, params.orgId))).returning();
+    await db.update(repositories).set({ lastScanAt: completedAt, isDemo: false, updatedAt: completedAt }).where(and2(eq2(repositories.id, repo.id), eq2(repositories.orgId, params.orgId)));
+    await logAuditEvent({
+      orgId: params.orgId,
+      actorUserId: params.userId,
+      actorEmail: params.userEmail,
+      action: "scan.completed",
+      resourceType: "repository",
+      resourceId: repo.id,
+      details: { repo: repo.fullName, scanJobId: job.id, ...summary }
+    });
+    return completedJob;
+  } catch (err) {
+    const failedAt = /* @__PURE__ */ new Date();
+    const errorMsg = redactSecrets(err instanceof Error ? err.message : "Scan execution failed", 400);
+    const [failedJob] = await db.update(scanJobs).set({
+      status: "failed",
+      completedAt: failedAt,
+      durationMs: failedAt.getTime() - startedAt.getTime(),
+      errorMessage: errorMsg
+    }).where(and2(eq2(scanJobs.id, job.id), eq2(scanJobs.orgId, params.orgId))).returning();
+    await logAuditEvent({
+      orgId: params.orgId,
+      actorUserId: params.userId,
+      actorEmail: params.userEmail,
+      action: "scan.failed",
+      resourceType: "repository",
+      resourceId: repo.id,
+      details: { repo: repo.fullName, error: errorMsg }
+    });
+    return failedJob;
+  }
+}
+async function getDashboardOverview(orgId, scope = "all") {
+  const [org] = await db.select().from(organisations).where(eq2(organisations.id, orgId)).limit(1);
+  const repoRows = await db.select().from(repositories).where(and2(eq2(repositories.orgId, orgId), eq2(repositories.status, "active")));
+  const allFindings = await db.select().from(securityFindings).where(eq2(securityFindings.orgId, orgId));
+  const scopedRepos = scope === "real" ? repoRows.filter((r) => !r.isDemo) : scope === "demo" ? repoRows.filter((r) => r.isDemo) : repoRows;
+  const scopedFindings = scope === "real" ? allFindings.filter((f) => !f.isDemo) : scope === "demo" ? allFindings.filter((f) => f.isDemo) : allFindings;
+  const todayStr = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+  const counts = {
+    connectedRepos: scopedRepos.length,
+    totalFindings: scopedFindings.length,
+    critical: scopedFindings.filter((f) => f.severity === "critical" && f.status !== "resolved").length,
+    high: scopedFindings.filter((f) => f.severity === "high" && f.status !== "resolved").length,
+    medium: scopedFindings.filter((f) => f.severity === "medium" && f.status !== "resolved").length,
+    low: scopedFindings.filter((f) => f.severity === "low" && f.status !== "resolved").length,
+    exposedSecrets: scopedFindings.filter((f) => f.findingType === "secret" && f.status !== "resolved").length,
+    vulnerableDependencies: scopedFindings.filter((f) => f.findingType === "vulnerability" && f.status !== "resolved").length,
+    misconfigurations: scopedFindings.filter((f) => f.findingType === "misconfiguration" && f.status !== "resolved").length,
+    resolvedCount: scopedFindings.filter((f) => f.status === "resolved").length,
+    unresolvedCount: scopedFindings.filter((f) => f.status === "open" || f.status === "in_progress").length,
+    acceptedRiskCount: scopedFindings.filter((f) => f.status === "accepted_risk").length,
+    overdueCount: scopedFindings.filter(
+      (f) => (f.status === "open" || f.status === "in_progress") && f.dueDate && f.dueDate < todayStr
+    ).length,
+    realFindingsCount: allFindings.filter((f) => !f.isDemo).length,
+    demoFindingsCount: allFindings.filter((f) => f.isDemo).length
+  };
+  const health = calculateSecurityHealth(
+    scopedFindings.map((f) => ({
+      severity: f.severity || "medium",
+      status: f.status || "open"
+    })),
+    scopedRepos.length
+  );
+  const recentScansRaw = await db.select({
+    id: scanJobs.id,
+    repositoryId: scanJobs.repositoryId,
+    repoName: repositories.fullName,
+    scanner: scanJobs.scanner,
+    status: scanJobs.status,
+    trigger: scanJobs.trigger,
+    isDemo: scanJobs.isDemo,
+    startedAt: scanJobs.startedAt,
+    completedAt: scanJobs.completedAt,
+    durationMs: scanJobs.durationMs,
+    summaryJson: scanJobs.summaryJson,
+    errorMessage: scanJobs.errorMessage,
+    createdAt: scanJobs.createdAt
+  }).from(scanJobs).innerJoin(repositories, eq2(scanJobs.repositoryId, repositories.id)).where(eq2(scanJobs.orgId, orgId)).orderBy(desc(scanJobs.createdAt)).limit(8);
+  const recentActivity = await db.select().from(auditLogs).where(eq2(auditLogs.orgId, orgId)).orderBy(desc(auditLogs.createdAt)).limit(10);
+  const unreadNotifications = await db.select().from(notifications).where(and2(eq2(notifications.orgId, orgId), eq2(notifications.read, false))).orderBy(desc(notifications.createdAt)).limit(10);
+  const completedScans = recentScansRaw.filter((s) => s.status === "completed").slice(0, 7).reverse();
+  const riskTrends = completedScans.map((s) => {
+    let summary = {};
+    try {
+      summary = JSON.parse(s.summaryJson || "{}");
+    } catch {
+      summary = {};
+    }
+    return {
+      label: s.repoName.split("/")[1] || s.repoName,
+      date: (s.completedAt || s.createdAt).toISOString().slice(0, 10),
+      critical: Number(summary.critical || 0),
+      high: Number(summary.high || 0),
+      medium: Number(summary.medium || 0),
+      low: Number(summary.low || 0),
+      total: Number(summary.totalFindings || 0),
+      isDemo: s.isDemo
+    };
+  });
+  const topPriorityFindings = [...scopedFindings].filter((f) => f.status === "open" || f.status === "in_progress").sort((a, b) => b.priorityScore - a.priorityScore).slice(0, 5).map((f) => {
+    const repo = scopedRepos.find((r) => r.id === f.repositoryId);
+    return {
+      ...f,
+      repoFullName: repo?.fullName || "Repository"
+    };
+  });
+  return {
+    organisation: org,
+    scope,
+    counts,
+    health,
+    recentScans: recentScansRaw,
+    riskTrends,
+    topPriorityFindings,
+    recentActivity,
+    unreadNotifications
+  };
+}
+async function connectGitHubInstallationForOrg(params) {
+  const ghConfig = getGitHubAppConfig();
+  if (!ghConfig.configured) {
+    throw new Error("GitHub App credentials are not configured on the server.");
+  }
+  const info = await listInstallationRepositories(params.installationId);
+  const [installation] = await db.insert(githubInstallations).values({
+    orgId: params.orgId,
+    installationId: params.installationId,
+    accountLogin: info.accountLogin,
+    accountType: info.accountType,
+    permissionsJson: JSON.stringify({ contents: "read", metadata: "read" }),
+    status: "connected",
+    isDemo: false,
+    connectedByUserId: params.userId
+  }).returning();
+  const createdRepos = [];
+  for (const r of info.repositories) {
+    const [upserted] = await db.insert(repositories).values({
+      orgId: params.orgId,
+      installationId: installation.id,
+      name: r.name,
+      fullName: r.fullName,
+      defaultBranch: r.defaultBranch,
+      visibility: r.visibility,
+      environment: "production",
+      internetExposed: true,
+      businessCriticality: "high",
+      isDemo: false,
+      status: "active"
+    }).onConflictDoUpdate({
+      target: [repositories.orgId, repositories.fullName],
+      set: {
+        installationId: installation.id,
+        defaultBranch: r.defaultBranch,
+        visibility: r.visibility,
+        status: "active",
+        isDemo: false,
+        updatedAt: /* @__PURE__ */ new Date()
+      }
+    }).returning();
+    createdRepos.push(upserted);
+  }
+  await logAuditEvent({
+    orgId: params.orgId,
+    actorUserId: params.userId,
+    actorEmail: params.userEmail,
+    action: "github.installation_connected",
+    resourceType: "github_installation",
+    resourceId: installation.id,
+    details: { accountLogin: info.accountLogin, repoCount: createdRepos.length }
+  });
+  return { installation, repositories: createdRepos };
+}
+async function listRepositoriesWithCounts(orgId) {
+  const repos = await db.select().from(repositories).where(and2(eq2(repositories.orgId, orgId), eq2(repositories.status, "active"))).orderBy(desc(repositories.updatedAt));
+  const findings = await db.select({
+    repositoryId: securityFindings.repositoryId,
+    severity: securityFindings.severity,
+    status: securityFindings.status
+  }).from(securityFindings).where(eq2(securityFindings.orgId, orgId));
+  return repos.map((r) => {
+    const repoFindings = findings.filter((f) => f.repositoryId === r.id && f.status !== "resolved");
+    return {
+      ...r,
+      openCounts: {
+        total: repoFindings.length,
+        critical: repoFindings.filter((f) => f.severity === "critical").length,
+        high: repoFindings.filter((f) => f.severity === "high").length,
+        medium: repoFindings.filter((f) => f.severity === "medium").length,
+        low: repoFindings.filter((f) => f.severity === "low").length
+      }
+    };
+  });
+}
+async function listFindingsFiltered(orgId, filters) {
+  const page = Math.max(1, filters.page ?? 1);
+  const pageSize = Math.min(100, Math.max(5, filters.pageSize ?? 25));
+  const conditions = [eq2(securityFindings.orgId, orgId)];
+  if (filters.severity && filters.severity !== "all") {
+    conditions.push(eq2(securityFindings.severity, filters.severity));
+  }
+  if (filters.status && filters.status !== "all") {
+    conditions.push(eq2(securityFindings.status, filters.status));
+  }
+  if (filters.repositoryId) {
+    conditions.push(eq2(securityFindings.repositoryId, filters.repositoryId));
+  }
+  if (filters.findingType && filters.findingType !== "all") {
+    conditions.push(eq2(securityFindings.findingType, filters.findingType));
+  }
+  if (filters.demoFilter === "real") {
+    conditions.push(eq2(securityFindings.isDemo, false));
+  } else if (filters.demoFilter === "demo") {
+    conditions.push(eq2(securityFindings.isDemo, true));
+  }
+  if (filters.search && filters.search.trim()) {
+    const term = `%${filters.search.trim()}%`;
+    conditions.push(
+      or(
+        ilike(securityFindings.title, term),
+        ilike(securityFindings.findingCode, term),
+        ilike(securityFindings.packageOrFile, term),
+        ilike(securityFindings.cveId, term)
+      )
+    );
+  }
+  const whereClause = and2(...conditions);
+  const [{ total }] = await db.select({ total: sql`count(*)::int` }).from(securityFindings).where(whereClause);
+  const rows = await db.select({
+    finding: securityFindings,
+    repoName: repositories.fullName,
+    repoEnv: repositories.environment,
+    assigneeEmail: users.email,
+    assigneeName: users.displayName
+  }).from(securityFindings).innerJoin(repositories, eq2(securityFindings.repositoryId, repositories.id)).leftJoin(users, eq2(securityFindings.assigneeUserId, users.id)).where(whereClause).orderBy(desc(securityFindings.priorityScore), desc(securityFindings.lastDetectedAt)).limit(pageSize).offset((page - 1) * pageSize);
+  return {
+    total,
+    page,
+    pageSize,
+    items: rows.map((r) => ({
+      ...r.finding,
+      repoFullName: r.repoName,
+      repoEnvironment: r.repoEnv,
+      assigneeEmail: r.assigneeEmail,
+      assigneeName: r.assigneeName
+    }))
+  };
+}
+async function getFindingFullDetail(orgId, findingId) {
+  const [row] = await db.select({
+    finding: securityFindings,
+    repo: repositories,
+    assigneeEmail: users.email,
+    assigneeName: users.displayName
+  }).from(securityFindings).innerJoin(repositories, eq2(securityFindings.repositoryId, repositories.id)).leftJoin(users, eq2(securityFindings.assigneeUserId, users.id)).where(and2(eq2(securityFindings.id, findingId), eq2(securityFindings.orgId, orgId))).limit(1);
+  if (!row) return null;
+  const [occurrences, comments, assignments, risks, similar] = await Promise.all([
+    db.select().from(findingOccurrences).where(and2(eq2(findingOccurrences.findingId, findingId), eq2(findingOccurrences.orgId, orgId))).orderBy(desc(findingOccurrences.detectedAt)).limit(15),
+    db.select().from(findingComments).where(and2(eq2(findingComments.findingId, findingId), eq2(findingComments.orgId, orgId))).orderBy(desc(findingComments.createdAt)),
+    db.select().from(findingAssignments).where(and2(eq2(findingAssignments.findingId, findingId), eq2(findingAssignments.orgId, orgId))).orderBy(desc(findingAssignments.createdAt)),
+    db.select().from(acceptedRisks).where(and2(eq2(acceptedRisks.findingId, findingId), eq2(acceptedRisks.orgId, orgId))).orderBy(desc(acceptedRisks.createdAt)),
+    row.finding.cveId ? db.select({
+      id: securityFindings.id,
+      findingCode: securityFindings.findingCode,
+      title: securityFindings.title,
+      repoFullName: repositories.fullName,
+      severity: securityFindings.severity,
+      status: securityFindings.status
+    }).from(securityFindings).innerJoin(repositories, eq2(securityFindings.repositoryId, repositories.id)).where(
+      and2(
+        eq2(securityFindings.orgId, orgId),
+        eq2(securityFindings.cveId, row.finding.cveId)
+      )
+    ).limit(10) : Promise.resolve([])
+  ]);
+  return {
+    ...row.finding,
+    repository: row.repo,
+    assigneeEmail: row.assigneeEmail,
+    assigneeName: row.assigneeName,
+    occurrences,
+    comments,
+    assignments,
+    acceptedRisks: risks,
+    similarInOrg: similar.filter((s) => s.id !== findingId)
+  };
+}
+async function recomputeRepoFindingsPriority(orgId, repositoryId) {
+  const [repo] = await db.select().from(repositories).where(and2(eq2(repositories.id, repositoryId), eq2(repositories.orgId, orgId))).limit(1);
+  if (!repo) return;
+  const repoFindings = await db.select().from(securityFindings).where(and2(eq2(securityFindings.orgId, orgId), eq2(securityFindings.repositoryId, repositoryId)));
+  for (const f of repoFindings) {
+    const risk = evaluateFindingRisk({
+      severity: f.severity || "medium",
+      exploitAvailable: f.exploitAvailable,
+      activelyExploited: f.activelyExploited,
+      environment: repo.environment || "production",
+      internetExposed: repo.internetExposed,
+      hasFix: Boolean(f.fixedVersion),
+      businessCriticality: repo.businessCriticality || "high",
+      findingType: f.findingType || "vulnerability"
+    });
+    await db.update(securityFindings).set({
+      priorityScore: risk.score,
+      priorityBucket: risk.bucket,
+      priorityAction: risk.recommendedAction,
+      priorityReasonsJson: JSON.stringify(risk.reasons),
+      updatedAt: /* @__PURE__ */ new Date()
+    }).where(and2(eq2(securityFindings.id, f.id), eq2(securityFindings.orgId, orgId)));
+  }
+}
+async function buildAndSaveReport(params) {
+  const overview = await getDashboardOverview(params.orgId, params.includeDemo ? "all" : "real");
+  const repos = await listRepositoriesWithCounts(params.orgId);
+  const filteredRepos = params.includeDemo ? repos : repos.filter((r) => !r.isDemo);
+  const snapshot = {
+    generatedAt: (/* @__PURE__ */ new Date()).toISOString(),
+    organisationName: overview.organisation?.name || "Organisation",
+    includesDemo: params.includeDemo,
+    realFindingsCount: overview.counts.realFindingsCount,
+    demoFindingsCount: overview.counts.demoFindingsCount,
+    summaryCounts: overview.counts,
+    health: overview.health,
+    repositories: filteredRepos.map((r) => ({
+      fullName: r.fullName,
+      environment: r.environment,
+      isDemo: r.isDemo,
+      lastScanAt: r.lastScanAt,
+      openCounts: r.openCounts
+    })),
+    recentScans: overview.recentScans.filter((s) => params.includeDemo || !s.isDemo)
+  };
+  const [saved] = await db.insert(reports).values({
+    orgId: params.orgId,
+    title: sanitizePlainText(params.title, 160) || "Security Posture Report",
+    reportType: params.reportType,
+    includesDemo: params.includeDemo,
+    snapshotJson: JSON.stringify(snapshot),
+    createdByUserId: params.userId
+  }).returning();
+  await logAuditEvent({
+    orgId: params.orgId,
+    actorUserId: params.userId,
+    actorEmail: params.userEmail,
+    action: "report.generated",
+    resourceType: "report",
+    resourceId: saved.id,
+    details: { title: saved.title, includesDemo: params.includeDemo }
+  });
+  return saved;
+}
+
+// src/routes/securityRoutes.ts
+function parseIntId(raw) {
+  if (typeof raw === "number" && Number.isInteger(raw) && raw > 0) return raw;
+  if (typeof raw === "string" && /^\d+$/.test(raw)) return Number(raw);
+  return null;
+}
+function createGitHubWebhookRouter() {
+  const router = Router();
+  router.post(
+    "/webhook",
+    express.raw({ type: "application/json", limit: "512kb" }),
+    async (req, res) => {
+      const sig = req.header("x-hub-signature-256");
+      const rawBody = Buffer.isBuffer(req.body) ? req.body : Buffer.from(JSON.stringify(req.body ?? {}));
+      if (!verifyGitHubWebhookSignature(rawBody, sig)) {
+        res.status(401).json({ error: "Invalid or missing GitHub webhook signature." });
+        return;
+      }
+      const event = sanitizePlainText(req.header("x-github-event"), 60);
+      let payload = {};
+      try {
+        payload = JSON.parse(rawBody.toString("utf8"));
+      } catch {
+        res.status(400).json({ error: "Invalid webhook JSON body." });
+        return;
+      }
+      const installationObj = payload.installation;
+      const installationId = installationObj?.id ? String(installationObj.id) : null;
+      const repoObj = payload.repository;
+      const repoFullName = repoObj?.full_name ? sanitizePlainText(repoObj.full_name, 200) : null;
+      if (installationId) {
+        const matchedInstallations = await db.select().from(githubInstallations).where(
+          and3(
+            eq3(githubInstallations.installationId, installationId),
+            eq3(githubInstallations.isDemo, false)
+          )
+        );
+        for (const inst of matchedInstallations) {
+          await db.update(githubInstallations).set({ webhookVerifiedAt: /* @__PURE__ */ new Date(), updatedAt: /* @__PURE__ */ new Date() }).where(eq3(githubInstallations.id, inst.id));
+          await logAuditEvent({
+            orgId: inst.orgId,
+            actorEmail: "github-webhook",
+            action: `webhook.${event || "event"}`,
+            resourceType: "github_installation",
+            resourceId: inst.id,
+            details: { repoFullName, verified: true }
+          });
+          if ((event === "push" || event === "pull_request") && repoFullName) {
+            const [repo] = await db.select().from(repositories).where(
+              and3(
+                eq3(repositories.orgId, inst.orgId),
+                eq3(repositories.fullName, repoFullName),
+                eq3(repositories.status, "active")
+              )
+            ).limit(1);
+            if (repo) {
+              await db.insert(scanJobs).values({
+                orgId: inst.orgId,
+                repositoryId: repo.id,
+                scanner: "combined",
+                status: "queued",
+                trigger: "webhook",
+                isDemo: false,
+                summaryJson: JSON.stringify({ event, repoFullName })
+              });
+            }
+          }
+        }
+      }
+      res.json({ received: true, event });
+    }
+  );
+  return router;
+}
+function createSecurityApiRouter() {
+  const router = Router();
+  router.use(express.json({ limit: "2mb" }));
+  router.get("/me", requireAuth, async (req, res) => {
+    const authCtx = req.authContext;
+    const memberships = await listUserMemberships(authCtx.userId);
+    const activeOrg = memberships.find((m) => m.orgId === authCtx.activeOrgId) ?? memberships[0] ?? null;
+    if (activeOrg && activeOrg.orgId !== authCtx.activeOrgId) {
+      await db.update(users).set({ activeOrgId: activeOrg.orgId, updatedAt: /* @__PURE__ */ new Date() }).where(eq3(users.id, authCtx.userId));
+    }
+    const [userRow] = await db.select().from(users).where(eq3(users.id, authCtx.userId)).limit(1);
+    res.json({
+      user: {
+        id: authCtx.userId,
+        uid: authCtx.uid,
+        email: authCtx.email,
+        displayName: userRow?.displayName || authCtx.displayName,
+        jobTitle: userRow?.jobTitle || "Engineer",
+        activeOrgId: activeOrg?.orgId ?? null
+      },
+      organisations: memberships,
+      activeOrganisation: activeOrg,
+      capabilities: {
+        aiConfigured: isAiProviderConfigured(),
+        githubApp: getGitHubAppConfig()
+      }
+    });
+  });
+  router.patch("/me", requireAuth, async (req, res) => {
+    const displayName = sanitizePlainText(req.body?.displayName, 120);
+    const jobTitle = sanitizePlainText(req.body?.jobTitle, 80);
+    const [updated] = await db.update(users).set({
+      ...displayName ? { displayName } : {},
+      ...jobTitle ? { jobTitle } : {},
+      updatedAt: /* @__PURE__ */ new Date()
+    }).where(eq3(users.id, req.authContext.userId)).returning();
+    res.json({ user: updated });
+  });
+  router.post("/onboarding", requireAuth, async (req, res) => {
+    try {
+      const companyName = sanitizePlainText(req.body?.companyName, 120);
+      const industry = sanitizePlainText(req.body?.industry, 80) || "SaaS / Software";
+      const sizeBand = sanitizePlainText(req.body?.sizeBand, 40) || "11-50";
+      const seedDemo = Boolean(req.body?.seedDemo);
+      const org = await createWorkspaceForUser({
+        userId: req.authContext.userId,
+        userEmail: req.authContext.email,
+        companyName,
+        industry,
+        sizeBand,
+        seedDemo
+      });
+      res.status(201).json({ organisation: org });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : "Failed to create workspace." });
+    }
+  });
+  router.post("/orgs/switch", requireAuth, async (req, res) => {
+    const targetOrgId = parseIntId(req.body?.orgId);
+    if (!targetOrgId) {
+      res.status(400).json({ error: "Valid organisation ID is required." });
+      return;
+    }
+    const memberships = await listUserMemberships(req.authContext.userId);
+    if (!memberships.some((m) => m.orgId === targetOrgId)) {
+      res.status(403).json({ error: "Forbidden: You are not a member of that workspace." });
+      return;
+    }
+    await db.update(users).set({ activeOrgId: targetOrgId, updatedAt: /* @__PURE__ */ new Date() }).where(eq3(users.id, req.authContext.userId));
+    res.json({ activeOrgId: targetOrgId });
+  });
+  router.get("/dashboard", requireAuth, requireOrgMembership, async (req, res) => {
+    const scopeRaw = String(req.query.scope || "all");
+    const scope = scopeRaw === "real" || scopeRaw === "demo" ? scopeRaw : "all";
+    const [overview, scanners] = await Promise.all([
+      getDashboardOverview(req.orgContext.orgId, scope),
+      detectScannerBinaries()
+    ]);
+    res.json({
+      ...overview,
+      scanners,
+      githubApp: getGitHubAppConfig(),
+      aiConfigured: isAiProviderConfigured()
+    });
+  });
+  router.post("/notifications/read-all", requireAuth, requireOrgMembership, async (req, res) => {
+    await db.update(notifications).set({ read: true }).where(eq3(notifications.orgId, req.orgContext.orgId));
+    res.json({ ok: true });
+  });
+  router.get("/repositories", requireAuth, requireOrgMembership, async (req, res) => {
+    const repos = await listRepositoriesWithCounts(req.orgContext.orgId);
+    res.json({
+      repositories: repos,
+      githubApp: getGitHubAppConfig()
+    });
+  });
+  router.get("/repositories/:id", requireAuth, requireOrgMembership, async (req, res) => {
+    const repoId = parseIntId(req.params.id);
+    if (!repoId) {
+      res.status(400).json({ error: "Invalid repository ID." });
+      return;
+    }
+    const [repo] = await db.select().from(repositories).where(and3(eq3(repositories.id, repoId), eq3(repositories.orgId, req.orgContext.orgId))).limit(1);
+    if (!repo) {
+      res.status(404).json({ error: "Repository not found." });
+      return;
+    }
+    const [findings, scans] = await Promise.all([
+      listFindingsFiltered(req.orgContext.orgId, { repositoryId: repo.id, pageSize: 100 }),
+      db.select().from(scanJobs).where(and3(eq3(scanJobs.orgId, req.orgContext.orgId), eq3(scanJobs.repositoryId, repo.id))).orderBy(desc2(scanJobs.createdAt)).limit(20)
+    ]);
+    res.json({
+      repository: repo,
+      findings: findings.items,
+      scans
+    });
+  });
+  router.patch("/repositories/:id", requireAuth, requireOrgMembership, async (req, res) => {
+    const repoId = parseIntId(req.params.id);
+    if (!repoId) {
+      res.status(400).json({ error: "Invalid repository ID." });
+      return;
+    }
+    const env = ["production", "staging", "internal"].includes(String(req.body?.environment)) ? String(req.body.environment) : void 0;
+    const criticality = ["critical", "high", "medium", "low"].includes(String(req.body?.businessCriticality)) ? String(req.body.businessCriticality) : void 0;
+    const internetExposed = typeof req.body?.internetExposed === "boolean" ? req.body.internetExposed : void 0;
+    const [updated] = await db.update(repositories).set({
+      ...env ? { environment: env } : {},
+      ...criticality ? { businessCriticality: criticality } : {},
+      ...internetExposed !== void 0 ? { internetExposed } : {},
+      updatedAt: /* @__PURE__ */ new Date()
+    }).where(and3(eq3(repositories.id, repoId), eq3(repositories.orgId, req.orgContext.orgId))).returning();
+    if (!updated) {
+      res.status(404).json({ error: "Repository not found." });
+      return;
+    }
+    await recomputeRepoFindingsPriority(req.orgContext.orgId, repoId);
+    await logAuditEvent({
+      orgId: req.orgContext.orgId,
+      actorUserId: req.authContext.userId,
+      actorEmail: req.authContext.email,
+      action: "repository.updated",
+      resourceType: "repository",
+      resourceId: repoId,
+      details: { environment: updated.environment, businessCriticality: updated.businessCriticality, internetExposed: updated.internetExposed }
+    });
+    res.json({ repository: updated });
+  });
+  router.post("/repositories/connect-public", requireAuth, requireOrgMembership, async (req, res) => {
+    const fullName = sanitizePlainText(req.body?.fullName, 160).replace(/^https?:\/\/github\.com\//i, "").replace(/\.git$/i, "");
+    if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(fullName)) {
+      res.status(400).json({ error: "Please provide a valid owner/repository name (e.g. vercel/next.js)." });
+      return;
+    }
+    const name = fullName.split("/")[1];
+    const defaultBranch = sanitizePlainText(req.body?.defaultBranch, 60) || "main";
+    const environment = ["production", "staging", "internal"].includes(String(req.body?.environment)) ? String(req.body.environment) : "production";
+    const criticality = ["critical", "high", "medium", "low"].includes(String(req.body?.businessCriticality)) ? String(req.body.businessCriticality) : "high";
+    const internetExposed = req.body?.internetExposed !== false;
+    const [repo] = await db.insert(repositories).values({
+      orgId: req.orgContext.orgId,
+      name,
+      fullName,
+      defaultBranch,
+      visibility: "public",
+      environment,
+      businessCriticality: criticality,
+      internetExposed,
+      isDemo: false,
+      status: "active"
+    }).onConflictDoUpdate({
+      target: [repositories.orgId, repositories.fullName],
+      set: {
+        defaultBranch,
+        environment,
+        businessCriticality: criticality,
+        internetExposed,
+        status: "active",
+        isDemo: false,
+        updatedAt: /* @__PURE__ */ new Date()
+      }
+    }).returning();
+    await logAuditEvent({
+      orgId: req.orgContext.orgId,
+      actorUserId: req.authContext.userId,
+      actorEmail: req.authContext.email,
+      action: "repository.connected_public",
+      resourceType: "repository",
+      resourceId: repo.id,
+      details: { fullName }
+    });
+    res.status(201).json({ repository: repo });
+  });
+  router.delete("/repositories/:id", requireAuth, requireOrgMembership, requireOrgAdmin, async (req, res) => {
+    const repoId = parseIntId(req.params.id);
+    if (!repoId) {
+      res.status(400).json({ error: "Invalid repository ID." });
+      return;
+    }
+    const [updated] = await db.update(repositories).set({ status: "disconnected", updatedAt: /* @__PURE__ */ new Date() }).where(and3(eq3(repositories.id, repoId), eq3(repositories.orgId, req.orgContext.orgId))).returning();
+    if (!updated) {
+      res.status(404).json({ error: "Repository not found." });
+      return;
+    }
+    await logAuditEvent({
+      orgId: req.orgContext.orgId,
+      actorUserId: req.authContext.userId,
+      actorEmail: req.authContext.email,
+      action: "repository.disconnected",
+      resourceType: "repository",
+      resourceId: repoId,
+      details: { fullName: updated.fullName }
+    });
+    res.json({ ok: true });
+  });
+  router.post("/repositories/:id/scan", requireAuth, requireOrgMembership, async (req, res) => {
+    const repoId = parseIntId(req.params.id);
+    if (!repoId) {
+      res.status(400).json({ error: "Invalid repository ID." });
+      return;
+    }
+    const mode = String(req.body?.mode || "real");
+    if (mode === "demo") {
+      const job2 = await executeDemoScanForRepo({
+        orgId: req.orgContext.orgId,
+        repositoryId: repoId,
+        userId: req.authContext.userId,
+        userEmail: req.authContext.email
+      });
+      res.json({ scanJob: job2 });
+      return;
+    }
+    const job = await triggerRealOrImportedScan({
+      orgId: req.orgContext.orgId,
+      repositoryId: repoId,
+      userId: req.authContext.userId,
+      userEmail: req.authContext.email,
+      trigger: "manual",
+      trivyJson: req.body?.trivyJson,
+      osvJson: req.body?.osvJson
+    });
+    res.json({ scanJob: job });
+  });
+  router.get("/integrations/github", requireAuth, requireOrgMembership, async (req, res) => {
+    const [installations, scanners] = await Promise.all([
+      db.select().from(githubInstallations).where(eq3(githubInstallations.orgId, req.orgContext.orgId)).orderBy(desc2(githubInstallations.createdAt)),
+      detectScannerBinaries()
+    ]);
+    res.json({
+      githubApp: getGitHubAppConfig(),
+      scanners,
+      installations
+    });
+  });
+  router.post("/integrations/github/connect", requireAuth, requireOrgMembership, requireOrgAdmin, async (req, res) => {
+    const installationId = sanitizePlainText(req.body?.installationId, 40);
+    if (!/^\d+$/.test(installationId)) {
+      res.status(400).json({ error: "Valid numeric GitHub App Installation ID is required." });
+      return;
+    }
+    try {
+      const result = await connectGitHubInstallationForOrg({
+        orgId: req.orgContext.orgId,
+        installationId,
+        userId: req.authContext.userId,
+        userEmail: req.authContext.email
+      });
+      res.status(201).json(result);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : "Could not connect GitHub installation."
+      });
+    }
+  });
+  router.post("/integrations/github/disconnect/:id", requireAuth, requireOrgMembership, requireOrgAdmin, async (req, res) => {
+    const instId = parseIntId(req.params.id);
+    if (!instId) {
+      res.status(400).json({ error: "Invalid installation ID." });
+      return;
+    }
+    const [inst] = await db.update(githubInstallations).set({ status: "disconnected", updatedAt: /* @__PURE__ */ new Date() }).where(and3(eq3(githubInstallations.id, instId), eq3(githubInstallations.orgId, req.orgContext.orgId))).returning();
+    if (!inst) {
+      res.status(404).json({ error: "GitHub installation not found." });
+      return;
+    }
+    await db.update(repositories).set({ status: "disconnected", updatedAt: /* @__PURE__ */ new Date() }).where(and3(eq3(repositories.installationId, instId), eq3(repositories.orgId, req.orgContext.orgId)));
+    await logAuditEvent({
+      orgId: req.orgContext.orgId,
+      actorUserId: req.authContext.userId,
+      actorEmail: req.authContext.email,
+      action: "github.installation_disconnected",
+      resourceType: "github_installation",
+      resourceId: instId,
+      details: { accountLogin: inst.accountLogin }
+    });
+    res.json({ ok: true });
+  });
+  router.post("/integrations/demo/seed", requireAuth, requireOrgMembership, async (req, res) => {
+    const result = await setupDemoWorkspace(
+      req.orgContext.orgId,
+      req.authContext.userId,
+      req.authContext.email
+    );
+    res.json({ ok: true, ...result });
+  });
+  router.get("/scans", requireAuth, requireOrgMembership, async (req, res) => {
+    const rows = await db.select({
+      scan: scanJobs,
+      repoName: repositories.fullName
+    }).from(scanJobs).innerJoin(repositories, eq3(scanJobs.repositoryId, repositories.id)).where(eq3(scanJobs.orgId, req.orgContext.orgId)).orderBy(desc2(scanJobs.createdAt)).limit(50);
+    res.json({
+      scans: rows.map((r) => ({
+        ...r.scan,
+        repoFullName: r.repoName
+      }))
+    });
+  });
+  router.get("/findings", requireAuth, requireOrgMembership, async (req, res) => {
+    const demoFilterRaw = String(req.query.demo || "all");
+    const demoFilter = demoFilterRaw === "real" || demoFilterRaw === "demo" ? demoFilterRaw : "all";
+    const result = await listFindingsFiltered(req.orgContext.orgId, {
+      search: typeof req.query.search === "string" ? req.query.search : void 0,
+      severity: typeof req.query.severity === "string" ? req.query.severity : void 0,
+      status: typeof req.query.status === "string" ? req.query.status : void 0,
+      repositoryId: parseIntId(req.query.repositoryId) ?? void 0,
+      findingType: typeof req.query.type === "string" ? req.query.type : void 0,
+      demoFilter,
+      page: parseIntId(req.query.page) ?? 1,
+      pageSize: parseIntId(req.query.pageSize) ?? 25
+    });
+    res.json(result);
+  });
+  router.get("/findings/:id", requireAuth, requireOrgMembership, async (req, res) => {
+    const findingId = parseIntId(req.params.id);
+    if (!findingId) {
+      res.status(400).json({ error: "Invalid finding ID." });
+      return;
+    }
+    const detail = await getFindingFullDetail(req.orgContext.orgId, findingId);
+    if (!detail) {
+      res.status(404).json({ error: "Security finding not found." });
+      return;
+    }
+    res.json({ finding: detail });
+  });
+  router.patch("/findings/:id/assign", requireAuth, requireOrgMembership, async (req, res) => {
+    const findingId = parseIntId(req.params.id);
+    if (!findingId) {
+      res.status(400).json({ error: "Invalid finding ID." });
+      return;
+    }
+    const assigneeUserId = req.body?.assigneeUserId ? parseIntId(req.body.assigneeUserId) : null;
+    const dueDate = req.body?.dueDate ? sanitizePlainText(req.body.dueDate, 20) : null;
+    const note = sanitizePlainText(req.body?.note, 400);
+    if (assigneeUserId) {
+      const [member] = await db.select().from(organisationMemberships).where(
+        and3(
+          eq3(organisationMemberships.orgId, req.orgContext.orgId),
+          eq3(organisationMemberships.userId, assigneeUserId),
+          eq3(organisationMemberships.status, "active")
+        )
+      ).limit(1);
+      if (!member) {
+        res.status(400).json({ error: "Assignee must be an active member of this organisation." });
+        return;
+      }
+    }
+    const [updated] = await db.update(securityFindings).set({
+      assigneeUserId,
+      ...dueDate !== void 0 ? { dueDate } : {},
+      updatedAt: /* @__PURE__ */ new Date()
+    }).where(and3(eq3(securityFindings.id, findingId), eq3(securityFindings.orgId, req.orgContext.orgId))).returning();
+    if (!updated) {
+      res.status(404).json({ error: "Finding not found." });
+      return;
+    }
+    if (assigneeUserId) {
+      await db.insert(findingAssignments).values({
+        orgId: req.orgContext.orgId,
+        findingId,
+        assigneeUserId,
+        assignedByUserId: req.authContext.userId,
+        dueDate,
+        note
+      });
+    }
+    await logAuditEvent({
+      orgId: req.orgContext.orgId,
+      actorUserId: req.authContext.userId,
+      actorEmail: req.authContext.email,
+      action: "finding.assigned",
+      resourceType: "security_finding",
+      resourceId: findingId,
+      details: { assigneeUserId, dueDate }
+    });
+    res.json({ finding: updated });
+  });
+  router.patch("/findings/:id/status", requireAuth, requireOrgMembership, async (req, res) => {
+    const findingId = parseIntId(req.params.id);
+    if (!findingId) {
+      res.status(400).json({ error: "Invalid finding ID." });
+      return;
+    }
+    const status = String(req.body?.status || "");
+    if (!["open", "in_progress", "resolved", "accepted_risk"].includes(status)) {
+      res.status(400).json({ error: "Invalid status value." });
+      return;
+    }
+    const [updated] = await db.update(securityFindings).set({
+      status,
+      resolvedAt: status === "resolved" ? /* @__PURE__ */ new Date() : null,
+      updatedAt: /* @__PURE__ */ new Date()
+    }).where(and3(eq3(securityFindings.id, findingId), eq3(securityFindings.orgId, req.orgContext.orgId))).returning();
+    if (!updated) {
+      res.status(404).json({ error: "Finding not found." });
+      return;
+    }
+    await logAuditEvent({
+      orgId: req.orgContext.orgId,
+      actorUserId: req.authContext.userId,
+      actorEmail: req.authContext.email,
+      action: "finding.status_changed",
+      resourceType: "security_finding",
+      resourceId: findingId,
+      details: { status }
+    });
+    res.json({ finding: updated });
+  });
+  router.post("/findings/:id/accept-risk", requireAuth, requireOrgMembership, requireOrgAdmin, async (req, res) => {
+    const findingId = parseIntId(req.params.id);
+    if (!findingId) {
+      res.status(400).json({ error: "Invalid finding ID." });
+      return;
+    }
+    const reason = sanitizePlainText(req.body?.reason, 800);
+    const expiresAt = sanitizePlainText(req.body?.expiresAt, 20) || null;
+    if (!reason || reason.length < 10) {
+      res.status(400).json({ error: "Please document a business justification (at least 10 characters)." });
+      return;
+    }
+    const [finding] = await db.select().from(securityFindings).where(and3(eq3(securityFindings.id, findingId), eq3(securityFindings.orgId, req.orgContext.orgId))).limit(1);
+    if (!finding) {
+      res.status(404).json({ error: "Finding not found." });
+      return;
+    }
+    const [record] = await db.insert(acceptedRisks).values({
+      orgId: req.orgContext.orgId,
+      findingId,
+      reason,
+      approvedByUserId: req.authContext.userId,
+      approvedByEmail: req.authContext.email,
+      expiresAt
+    }).returning();
+    const [updated] = await db.update(securityFindings).set({ status: "accepted_risk", updatedAt: /* @__PURE__ */ new Date() }).where(and3(eq3(securityFindings.id, findingId), eq3(securityFindings.orgId, req.orgContext.orgId))).returning();
+    await logAuditEvent({
+      orgId: req.orgContext.orgId,
+      actorUserId: req.authContext.userId,
+      actorEmail: req.authContext.email,
+      action: "finding.risk_accepted",
+      resourceType: "security_finding",
+      resourceId: findingId,
+      details: { reason: redactSecrets(reason, 180), expiresAt }
+    });
+    res.status(201).json({ acceptedRisk: record, finding: updated });
+  });
+  router.post("/findings/:id/comments", requireAuth, requireOrgMembership, async (req, res) => {
+    const findingId = parseIntId(req.params.id);
+    if (!findingId) {
+      res.status(400).json({ error: "Invalid finding ID." });
+      return;
+    }
+    const body = redactSecrets(sanitizePlainText(req.body?.body, 1500));
+    if (!body) {
+      res.status(400).json({ error: "Comment text cannot be empty." });
+      return;
+    }
+    const [finding] = await db.select({ id: securityFindings.id }).from(securityFindings).where(and3(eq3(securityFindings.id, findingId), eq3(securityFindings.orgId, req.orgContext.orgId))).limit(1);
+    if (!finding) {
+      res.status(404).json({ error: "Finding not found." });
+      return;
+    }
+    const [comment] = await db.insert(findingComments).values({
+      orgId: req.orgContext.orgId,
+      findingId,
+      authorUserId: req.authContext.userId,
+      authorEmail: req.authContext.email,
+      body
+    }).returning();
+    await logAuditEvent({
+      orgId: req.orgContext.orgId,
+      actorUserId: req.authContext.userId,
+      actorEmail: req.authContext.email,
+      action: "finding.comment_added",
+      resourceType: "security_finding",
+      resourceId: findingId
+    });
+    res.status(201).json({ comment });
+  });
+  router.post("/assistant", requireAuth, requireOrgMembership, async (req, res) => {
+    const question = sanitizePlainText(req.body?.question, 1200);
+    const findingId = parseIntId(req.body?.findingId);
+    if (!question || question.length < 3) {
+      res.status(400).json({ error: "Please enter a clear security question (at least 3 characters)." });
+      return;
+    }
+    const orgId = req.orgContext.orgId;
+    const overview = await getDashboardOverview(orgId, "all");
+    const findingDetail = findingId ? await getFindingFullDetail(orgId, findingId) : null;
+    if (findingId && !findingDetail) {
+      res.status(404).json({ error: "Selected finding was not found in your organisation." });
+      return;
+    }
+    const relatedList = await listFindingsFiltered(orgId, { page: 1, pageSize: 12 });
+    try {
+      const answer = await askSecurityAssistant({
+        question,
+        primaryFinding: findingDetail ? {
+          findingCode: findingDetail.findingCode,
+          title: findingDetail.title,
+          severity: findingDetail.severity,
+          findingType: findingDetail.findingType,
+          sourceScanner: findingDetail.sourceScanner,
+          repositoryName: findingDetail.repository.fullName,
+          environment: findingDetail.repository.environment,
+          cveId: findingDetail.cveId,
+          advisoryUrl: findingDetail.advisoryUrl,
+          packageOrFile: findingDetail.packageOrFile,
+          installedVersion: findingDetail.installedVersion,
+          fixedVersion: findingDetail.fixedVersion,
+          description: findingDetail.description,
+          redactedEvidence: findingDetail.redactedEvidence,
+          remediation: findingDetail.remediation,
+          status: findingDetail.status,
+          priorityBucket: findingDetail.priorityBucket,
+          priorityAction: findingDetail.priorityAction,
+          lastDetectedAt: findingDetail.lastDetectedAt.toISOString(),
+          isDemo: findingDetail.isDemo
+        } : null,
+        relatedFindings: relatedList.items.map((f) => ({
+          findingCode: f.findingCode,
+          repositoryName: f.repoFullName,
+          title: f.title,
+          severity: f.severity,
+          packageOrFile: f.packageOrFile
+        })),
+        orgSummary: {
+          totalActiveFindings: overview.counts.unresolvedCount,
+          criticalCount: overview.counts.critical,
+          highCount: overview.counts.high,
+          repositoryCount: overview.counts.connectedRepos
+        }
+      });
+      await logAuditEvent({
+        orgId,
+        actorUserId: req.authContext.userId,
+        actorEmail: req.authContext.email,
+        action: "assistant.queried",
+        resourceType: findingDetail ? "security_finding" : "organisation",
+        resourceId: findingDetail ? findingDetail.id : orgId
+      });
+      res.json({
+        response: answer,
+        groundedOnFinding: findingDetail ? {
+          id: findingDetail.id,
+          findingCode: findingDetail.findingCode,
+          title: findingDetail.title,
+          isDemo: findingDetail.isDemo
+        } : null
+      });
+    } catch (err) {
+      if (err instanceof AiUnavailableError) {
+        res.status(503).json({ error: err.message });
+        return;
+      }
+      res.status(500).json({ error: "Unable to process AI assistant request." });
+    }
+  });
+  router.get("/reports", requireAuth, requireOrgMembership, async (req, res) => {
+    const rows = await db.select().from(reports).where(eq3(reports.orgId, req.orgContext.orgId)).orderBy(desc2(reports.createdAt)).limit(30);
+    res.json({ reports: rows });
+  });
+  router.post("/reports", requireAuth, requireOrgMembership, async (req, res) => {
+    const title = sanitizePlainText(req.body?.title, 160) || "Security Posture Report";
+    const reportType = ["executive", "compliance", "technical"].includes(String(req.body?.reportType)) ? String(req.body.reportType) : "executive";
+    const includeDemo = req.body?.includeDemo !== false;
+    const saved = await buildAndSaveReport({
+      orgId: req.orgContext.orgId,
+      title,
+      reportType,
+      includeDemo,
+      userId: req.authContext.userId,
+      userEmail: req.authContext.email
+    });
+    res.status(201).json({ report: saved });
+  });
+  router.get("/team", requireAuth, requireOrgMembership, async (req, res) => {
+    const rows = await db.select({
+      membershipId: organisationMemberships.id,
+      userId: organisationMemberships.userId,
+      invitedEmail: organisationMemberships.invitedEmail,
+      role: organisationMemberships.role,
+      status: organisationMemberships.status,
+      createdAt: organisationMemberships.createdAt,
+      displayName: users.displayName,
+      jobTitle: users.jobTitle
+    }).from(organisationMemberships).leftJoin(users, eq3(organisationMemberships.userId, users.id)).where(eq3(organisationMemberships.orgId, req.orgContext.orgId)).orderBy(organisationMemberships.id);
+    res.json({ members: rows });
+  });
+  router.post("/team/invite", requireAuth, requireOrgMembership, requireOrgAdmin, async (req, res) => {
+    const email = sanitizePlainText(req.body?.email, 160).toLowerCase();
+    const role = req.body?.role === "admin" ? "admin" : "developer";
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      res.status(400).json({ error: "Please provide a valid work email address." });
+      return;
+    }
+    const [existingUser] = await db.select().from(users).where(eq3(users.email, email)).limit(1);
+    const [membership] = await db.insert(organisationMemberships).values({
+      orgId: req.orgContext.orgId,
+      userId: existingUser?.id ?? null,
+      invitedEmail: email,
+      role,
+      status: existingUser ? "active" : "invited"
+    }).onConflictDoUpdate({
+      target: [organisationMemberships.orgId, organisationMemberships.invitedEmail],
+      set: {
+        role,
+        ...existingUser ? { userId: existingUser.id, status: "active" } : {},
+        updatedAt: /* @__PURE__ */ new Date()
+      }
+    }).returning();
+    await logAuditEvent({
+      orgId: req.orgContext.orgId,
+      actorUserId: req.authContext.userId,
+      actorEmail: req.authContext.email,
+      action: "team.member_invited",
+      resourceType: "organisation_membership",
+      resourceId: membership.id,
+      details: { email, role }
+    });
+    res.status(201).json({ member: membership });
+  });
+  router.patch("/team/:membershipId", requireAuth, requireOrgMembership, requireOrgAdmin, async (req, res) => {
+    const membershipId = parseIntId(req.params.membershipId);
+    if (!membershipId) {
+      res.status(400).json({ error: "Invalid membership ID." });
+      return;
+    }
+    const role = req.body?.role === "admin" ? "admin" : "developer";
+    const [updated] = await db.update(organisationMemberships).set({ role, updatedAt: /* @__PURE__ */ new Date() }).where(
+      and3(
+        eq3(organisationMemberships.id, membershipId),
+        eq3(organisationMemberships.orgId, req.orgContext.orgId)
+      )
+    ).returning();
+    if (!updated) {
+      res.status(404).json({ error: "Team member not found." });
+      return;
+    }
+    await logAuditEvent({
+      orgId: req.orgContext.orgId,
+      actorUserId: req.authContext.userId,
+      actorEmail: req.authContext.email,
+      action: "team.role_updated",
+      resourceType: "organisation_membership",
+      resourceId: membershipId,
+      details: { role }
+    });
+    res.json({ member: updated });
+  });
+  router.get("/audit-logs", requireAuth, requireOrgMembership, async (req, res) => {
+    const logs = await db.select().from(auditLogs).where(eq3(auditLogs.orgId, req.orgContext.orgId)).orderBy(desc2(auditLogs.createdAt)).limit(100);
+    res.json({ logs });
+  });
+  router.get("/org", requireAuth, requireOrgMembership, async (req, res) => {
+    const [org] = await db.select().from(organisations).where(eq3(organisations.id, req.orgContext.orgId)).limit(1);
+    res.json({ organisation: org });
+  });
+  router.patch("/org", requireAuth, requireOrgMembership, requireOrgAdmin, async (req, res) => {
+    const name = sanitizePlainText(req.body?.name, 120);
+    const industry = sanitizePlainText(req.body?.industry, 80);
+    const sizeBand = sanitizePlainText(req.body?.sizeBand, 40);
+    const settingsObj = req.body?.settings && typeof req.body.settings === "object" ? req.body.settings : null;
+    const [updated] = await db.update(organisations).set({
+      ...name ? { name } : {},
+      ...industry ? { industry } : {},
+      ...sizeBand ? { sizeBand } : {},
+      ...settingsObj ? { settingsJson: JSON.stringify(settingsObj).slice(0, 2e3) } : {},
+      updatedAt: /* @__PURE__ */ new Date()
+    }).where(eq3(organisations.id, req.orgContext.orgId)).returning();
+    await logAuditEvent({
+      orgId: req.orgContext.orgId,
+      actorUserId: req.authContext.userId,
+      actorEmail: req.authContext.email,
+      action: "organisation.updated",
+      resourceType: "organisation",
+      resourceId: req.orgContext.orgId
+    });
+    res.json({ organisation: updated });
+  });
+  return router;
+}
+
+// server.ts
+var __filename = fileURLToPath(import.meta.url);
+var __dirname = path2.dirname(__filename);
+var PORT = Number(process.env.PORT) || 3e3;
+var IS_PROD = process.env.NODE_ENV === "production";
+var SERVE_STATIC = process.env.SERVE_STATIC !== "false";
+var ALLOWED_ORIGINS = new Set(
+  (process.env.ALLOWED_ORIGINS ?? "").split(",").map((origin) => origin.trim().replace(/\/+$/, "")).filter(Boolean)
+);
+var VALID_TOOL_IDS = /* @__PURE__ */ new Set([
+  "form-scholarship",
+  "form-pdf-upload",
+  "form-autofill-assistant",
+  "biz-invoice",
+  "biz-proposal",
+  "biz-bug-report",
+  "biz-meeting-notes",
+  "biz-nda-explainer",
+  "biz-release-checklist",
+  "biz-prd",
+  "biz-support-reply",
+  "biz-hr-docs",
+  "biz-sop",
+  "biz-security-policy",
+  "biz-vendor-eval",
+  "tool-image-to-pdf",
+  "tool-pdf-merge",
+  "tool-pdf-compress",
+  "tool-image-resize",
+  "doc-application-letter",
+  "doc-cover-letter",
+  "doc-resume",
+  "help-complaint-letter",
+  "help-bill-explainer",
+  "none"
+]);
+function getGeminiClient2() {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey || apiKey === "MY_GEMINI_API_KEY") {
+    return null;
+  }
+  return new GoogleGenAI2({
+    apiKey,
+    httpOptions: { headers: { "User-Agent": "aistudio-build" } }
+  });
+}
+function sanitizeText(value, maxLen) {
+  if (typeof value !== "string") return "";
+  return value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "").trim().slice(0, maxLen);
+}
+function withTimeout2(promise, ms = 12e3) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("Gemini request timed out")), ms);
+    promise.then((val) => {
+      clearTimeout(timer);
+      resolve(val);
+    }).catch((err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+  });
+}
+function keywordRouteProblem(query, note) {
+  const q = query.toLowerCase();
+  if (/\b(auto[- ]?fill|on my behalf|behalf of|fill.*for me|form assistant|solve.*form|fill out.*form|autofill)\b/.test(q)) {
+    return {
+      category: "Smart Form Assistant",
+      tool: "form-autofill-assistant",
+      title: "Form Auto-Fill Assistant",
+      summary: "Paste any form fields or upload a fillable PDF. Using your saved non-sensitive profile, Commonly drafts answers for you, flags sensitive fields to leave blank, and exports the filled copy.",
+      followUps: [],
+      matched: true,
+      mode: "fallback",
+      note
+    };
+  }
+  if (/\b(client invoice|tax invoice|gst invoice|make.*invoice|create.*invoice|billing invoice|freelance invoice)\b/.test(q)) {
+    return {
+      category: "Business & Tech",
+      tool: "biz-invoice",
+      title: "Client Invoice Builder",
+      summary: "Create itemized client invoices with tax, discount, multi-currency totals, live preview, and A4 PDF export.",
+      followUps: [],
+      matched: true,
+      mode: "fallback",
+      note
+    };
+  }
+  if (/\b(proposal|sow|statement of work|project scope|client pitch|quotation|estimate)\b/.test(q)) {
+    return {
+      category: "Business & Tech",
+      tool: "biz-proposal",
+      title: "Proposal & SOW Builder",
+      summary: "Turn a project brief into a structured client proposal or statement of work with deliverables, timeline, and A4 PDF export.",
+      followUps: [],
+      matched: true,
+      mode: "fallback",
+      note
+    };
+  }
+  if (/\b(bug report|qa ticket|incident|postmortem|root cause|issue report|crash report)\b/.test(q)) {
+    return {
+      category: "Business & Tech",
+      tool: "biz-bug-report",
+      title: "Bug Report & Incident Postmortem",
+      summary: "Standardize QA bug tickets or incident postmortems and copy as Markdown or download as A4 PDF.",
+      followUps: [],
+      matched: true,
+      mode: "fallback",
+      note
+    };
+  }
+  if (/\b(meeting notes|minutes|action items|mom|standup notes|transcript|summarize meeting)\b/.test(q)) {
+    return {
+      category: "Business & Tech",
+      tool: "biz-meeting-notes",
+      title: "Meeting Notes & Action Items",
+      summary: "Paste raw meeting notes to extract a clear summary, decisions, action items, and open questions.",
+      followUps: [],
+      matched: true,
+      mode: "fallback",
+      note
+    };
+  }
+  if (/\b(nda|contract|agreement|msa|sla|clause|non[- ]?disclosure|terms review)\b/.test(q)) {
+    return {
+      category: "Business & Tech",
+      tool: "biz-nda-explainer",
+      title: "NDA & Contract Explainer",
+      summary: "Break down legal clauses from an NDA, freelance agreement, or SLA into plain everyday language.",
+      followUps: [],
+      matched: true,
+      mode: "fallback",
+      note
+    };
+  }
+  if (/\b(release checklist|launch checklist|deployment checklist|ship checklist|qa checklist|go live)\b/.test(q)) {
+    return {
+      category: "Business & Tech",
+      tool: "biz-release-checklist",
+      title: "Software Release Checklist",
+      summary: "Interactive pre-launch checklist covering QA, security, backups, monitoring, docs, and rollback steps.",
+      followUps: [],
+      matched: true,
+      mode: "fallback",
+      note
+    };
+  }
+  if (/\b(prd|product spec|api spec|feature spec|requirements doc|user stor|technical spec|architecture brief)\b/.test(q)) {
+    return {
+      category: "Business & Tech",
+      tool: "biz-prd",
+      title: "PRD & API Spec Brief",
+      summary: "Convert a rough feature idea into a structured Product Requirements Document with user stories, acceptance criteria, API notes, and edge cases.",
+      followUps: [],
+      matched: true,
+      mode: "fallback",
+      note
+    };
+  }
+  if (/\b(support reply|customer reply|escalation|angry customer|sla breach|outage update|client apology|ticket reply|refund reply)\b/.test(q)) {
+    return {
+      category: "Business & Tech",
+      tool: "biz-support-reply",
+      title: "Support & Escalation Reply",
+      summary: "Draft calm, clear responses for customer complaints, delays, billing disputes, or outage updates.",
+      followUps: [],
+      matched: true,
+      mode: "fallback",
+      note
+    };
+  }
+  if (/\b(job description|jd\b|offer letter|hiring|experience letter|internship certificate|relieving letter|onboarding letter|hr doc)\b/.test(q)) {
+    return {
+      category: "Business & Tech",
+      tool: "biz-hr-docs",
+      title: "Hiring & HR Document Pack",
+      summary: "Create job descriptions, offer letters, internship certificates, and experience letters for any company role.",
+      followUps: [],
+      matched: true,
+      mode: "fallback",
+      note
+    };
+  }
+  if (/\b(sop\b|standard operating procedure|runbook|playbook|process doc|workflow doc|onboarding guide|company policy doc)\b/.test(q)) {
+    return {
+      category: "Business & Tech",
+      tool: "biz-sop",
+      title: "SOP & Process Builder",
+      summary: "Document repeatable company processes with owner, prerequisites, numbered steps, quality checks, and escalation path.",
+      followUps: [],
+      matched: true,
+      mode: "fallback",
+      note
+    };
+  }
+  if (/\b(security policy|incident response|privacy policy|acceptable use|data protection|compliance|security plan|gdpr|dpdp)\b/.test(q)) {
+    return {
+      category: "Business & Tech",
+      tool: "biz-security-policy",
+      title: "Security & Privacy Policy Kit",
+      summary: "Draft baseline security incident plans, employee acceptable use notes, or privacy summaries (guidance only).",
+      followUps: [],
+      matched: true,
+      mode: "fallback",
+      note
+    };
+  }
+  if (/\b(vendor|supplier|compare saas|compare tools|procurement|evaluate software|decision matrix|build vs buy)\b/.test(q)) {
+    return {
+      category: "Business & Tech",
+      tool: "biz-vendor-eval",
+      title: "Vendor & Cost Comparison Matrix",
+      summary: "Score SaaS tools, cloud providers, or suppliers side-by-side across cost, security, reliability, and support.",
+      followUps: [],
+      matched: true,
+      mode: "fallback",
+      note
+    };
+  }
+  if (/\b(scholarship|stipend|fellowship|tuition aid|fee waiver|nsp)\b/.test(q)) {
+    return {
+      category: "Scholarship",
+      tool: "form-scholarship",
+      title: "Scholarship application letter",
+      summary: "A guided 10-step builder that collects your academic details, validates them, and creates a ready-to-download A4 PDF letter.",
+      followUps: [
+        {
+          id: "scholarshipName",
+          question: "Which scholarship are you applying for?",
+          placeholder: "e.g. Post Matric Scholarship 2026",
+          type: "text"
+        },
+        {
+          id: "institution",
+          question: "What is the name of your school, college, or university?",
+          placeholder: "e.g. Government Science College",
+          type: "text"
+        }
+      ],
+      matched: true,
+      mode: "fallback",
+      note
+    };
+  }
+  if (/\b(explain.*form|blank pdf|fill.*pdf|fillable|acroform|pdf form|explain.*field|simple language)\b/.test(q) || q.includes("pdf") && /\b(fill|form|explain|understand)\b/.test(q)) {
+    return {
+      category: "Smart Form Assistant",
+      tool: "form-pdf-upload",
+      title: "Upload & fill a blank PDF form",
+      summary: "Upload a fillable PDF in your browser. Commonly reads the fields, explains each one in simple language, and generates a filled copy.",
+      followUps: [
+        {
+          id: "formPurpose",
+          question: "What kind of PDF form do you have?",
+          placeholder: "e.g. Admission form, bank request, hostel form",
+          type: "text"
+        }
+      ],
+      matched: true,
+      mode: "fallback",
+      note
+    };
+  }
+  if (/\b(image to pdf|photo to pdf|jpg to pdf|png to pdf|convert.*image.*pdf|picture.*pdf)\b/.test(q) || q.includes("image") && q.includes("pdf")) {
+    return {
+      category: "Browser File Tools",
+      tool: "tool-image-to-pdf",
+      title: "Image to PDF",
+      summary: "Combine one or more JPG or PNG images into a clean PDF directly inside your browser without uploading files.",
+      followUps: [
+        {
+          id: "pageSize",
+          question: "Which page format do you prefer?",
+          placeholder: "Select page format",
+          type: "select",
+          options: ["A4 standard", "Fit to image size"]
+        }
+      ],
+      matched: true,
+      mode: "fallback",
+      note
+    };
+  }
+  if (/\b(merge|combine|join)\b/.test(q) && q.includes("pdf")) {
+    return {
+      category: "Browser File Tools",
+      tool: "tool-pdf-merge",
+      title: "Merge PDFs",
+      summary: "Combine two or more PDF files in the exact order you choose, processed completely in your browser.",
+      followUps: [],
+      matched: true,
+      mode: "fallback",
+      note
+    };
+  }
+  if (/\b(compress|reduce|smaller|shrink|size)\b/.test(q) && q.includes("pdf")) {
+    return {
+      category: "Browser File Tools",
+      tool: "tool-pdf-compress",
+      title: "Compress PDF",
+      summary: "Optimize PDF structure locally in your browser to reduce file size where redundant objects exist.",
+      followUps: [],
+      matched: true,
+      mode: "fallback",
+      note
+    };
+  }
+  if (/\b(resize|dimension|shrink|crop|scale|kb|mb)\b/.test(q) && /\b(image|photo|picture|jpg|png)\b/.test(q)) {
+    return {
+      category: "Browser File Tools",
+      tool: "tool-image-resize",
+      title: "Image Resize",
+      summary: "Resize JPG or PNG dimensions and adjust export quality locally in your browser.",
+      followUps: [],
+      matched: true,
+      mode: "fallback",
+      note
+    };
+  }
+  if (/\b(resume|cv|biodata|curriculum vitae|internship resume)\b/.test(q)) {
+    return {
+      category: "Documents",
+      tool: "doc-resume",
+      title: "Resume Builder",
+      summary: "Build a clean, monochrome one- or two-page resume with live preview and instant A4 PDF export.",
+      followUps: [
+        {
+          id: "targetRole",
+          question: "What internship or role are you targeting?",
+          placeholder: "e.g. Software Engineering Intern",
+          type: "text"
+        }
+      ],
+      matched: true,
+      mode: "fallback",
+      note
+    };
+  }
+  if (/\b(cover letter|job letter|internship letter)\b/.test(q)) {
+    return {
+      category: "Documents",
+      tool: "doc-cover-letter",
+      title: "Cover Letter Builder",
+      summary: "Draft a clear, structured cover letter tailored to a role and download it as an A4 PDF.",
+      followUps: [
+        {
+          id: "roleTitle",
+          question: "Which role or internship are you applying to?",
+          placeholder: "e.g. Operations Associate",
+          type: "text"
+        },
+        {
+          id: "companyName",
+          question: "What is the company or organisation name?",
+          placeholder: "e.g. Acme Systems",
+          type: "text"
+        }
+      ],
+      matched: true,
+      mode: "fallback",
+      note
+    };
+  }
+  if (/\b(application letter|leave letter|bonafide|permission letter|request letter|admission letter|formal letter)\b/.test(q)) {
+    return {
+      category: "Documents",
+      tool: "doc-application-letter",
+      title: "Application Letter Builder",
+      summary: "Write a formal application or request letter for a college, employer, or office and export it as an A4 PDF.",
+      followUps: [
+        {
+          id: "recipient",
+          question: "Who is the letter addressed to?",
+          placeholder: "e.g. The Principal / HR Manager",
+          type: "text"
+        },
+        {
+          id: "subject",
+          question: "What is the main subject of your application?",
+          placeholder: "e.g. Request for bonafide certificate",
+          type: "text"
+        }
+      ],
+      matched: true,
+      mode: "fallback",
+      note
+    };
+  }
+  if (/\b(complaint|refund|warranty|defective|damaged|return|cancel|dispute|chargeback|consumer)\b/.test(q)) {
+    return {
+      category: "Everyday Help",
+      tool: "help-complaint-letter",
+      title: "Complaint, Refund & Warranty Letter Drafts",
+      summary: "Prepare a structured complaint, refund request, or warranty claim letter with clear facts and requested resolution.",
+      followUps: [
+        {
+          id: "letterType",
+          question: "Which kind of draft do you need?",
+          placeholder: "Select draft type",
+          type: "select",
+          options: ["Refund Request", "Consumer Complaint", "Warranty Claim"]
+        },
+        {
+          id: "company",
+          question: "Which company or seller is this addressed to?",
+          placeholder: "e.g. Online Store Support",
+          type: "text"
+        }
+      ],
+      matched: true,
+      mode: "fallback",
+      note
+    };
+  }
+  if (/\b(bill|invoice|receipt|statement|electricity|water|phone|fee notice|challan|notice|explain.*bill)\b/.test(q)) {
+    return {
+      category: "Everyday Help",
+      tool: "help-bill-explainer",
+      title: "Bill & Notice Explainer",
+      summary: "Paste text from a bill or notice to get a plain-language breakdown of charges, due dates, and practical next steps.",
+      followUps: [],
+      matched: true,
+      mode: "fallback",
+      note
+    };
+  }
+  return {
+    category: "Unmatched",
+    tool: "none",
+    title: "No exact tool found for that request",
+    summary: "Commonly only routes to tools that work end-to-end. Your request does not match our current forms, documents, file tools, or everyday help templates.",
+    followUps: [],
+    matched: false,
+    mode: "fallback",
+    note
+  };
+}
+function humanizeFieldName(name) {
+  const cleaned = name.replace(/[_-]+/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2").replace(/\s+/g, " ").trim();
+  const label = cleaned ? cleaned.charAt(0).toUpperCase() + cleaned.slice(1) : "Form field";
+  return {
+    label,
+    help: `Enter the value requested for "${label}" as shown on your supporting documents.`
+  };
+}
+function localExplainBill(text2, note) {
+  const lines = text2.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const amountMatches = text2.match(/(?:₹|Rs\.?|INR|\$|USD|EUR|€)\s?[\d,]+(?:\.\d{1,2})?/gi) ?? [];
+  const dateMatches = text2.match(
+    /\b(?:\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{2,4})\b/gi
+  ) ?? [];
+  const lineItems = lines.filter((line) => /\d/.test(line) && line.length <= 120).slice(0, 8);
+  const actionSteps = [
+    "Verify the account number, billing period, and total payable figure against your previous bill.",
+    dateMatches.length > 0 ? `Check the highlighted dates (${dateMatches.slice(0, 3).join(", ")}) to confirm the payment due date.` : "Confirm the payment due date directly on the original statement before paying.",
+    "Keep a copy of the payment receipt or transaction reference after settling the bill."
+  ];
+  const cautions = [
+    "Check for late fees, arrears, or one-time adjustments that may differ from your usual charges.",
+    "If a charge looks unfamiliar, contact the billing provider using their official customer support number."
+  ];
+  const summaryParts = [];
+  summaryParts.push(`Found ${lines.length} readable lines in the pasted notice.`);
+  if (amountMatches.length > 0) {
+    summaryParts.push(`Detected monetary amounts: ${Array.from(new Set(amountMatches)).slice(0, 5).join(", ")}.`);
+  }
+  if (dateMatches.length > 0) {
+    summaryParts.push(`Detected dates: ${Array.from(new Set(dateMatches)).slice(0, 4).join(", ")}.`);
+  }
+  return {
+    summary: summaryParts.join(" "),
+    lineItems: lineItems.length > 0 ? lineItems : lines.slice(0, 5),
+    actionSteps,
+    cautions,
+    disclaimer: "Guidance only \u2014 not legal, financial, or official advice.",
+    mode: "fallback",
+    note
+  };
+}
+async function createServer() {
+  const app = express2();
+  app.disable("x-powered-by");
+  app.set("trust proxy", 1);
+  app.use((_req, res, next) => {
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+    res.setHeader("Permissions-Policy", "camera=(), microphone=(self), geolocation=()");
+    if (IS_PROD) {
+      res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+    }
+    next();
+  });
+  app.get("/healthz", (_req, res) => {
+    res.json({ status: "ok", service: "commonly-api" });
+  });
+  app.use((req, res, next) => {
+    const rawOrigin = req.headers.origin;
+    if (!rawOrigin) {
+      next();
+      return;
+    }
+    const normalizedOrigin = rawOrigin.replace(/\/+$/, "");
+    if (ALLOWED_ORIGINS.has(normalizedOrigin)) {
+      res.setHeader("Access-Control-Allow-Origin", normalizedOrigin);
+      res.setHeader("Vary", "Origin");
+      res.setHeader("Access-Control-Allow-Methods", "GET,POST,PATCH,PUT,DELETE,OPTIONS");
+      res.setHeader("Access-Control-Allow-Headers", "Authorization,Content-Type,X-Org-Id");
+      res.setHeader("Access-Control-Max-Age", "600");
+      if (req.method === "OPTIONS") {
+        res.status(204).end();
+        return;
+      }
+      next();
+      return;
+    }
+    if (req.method === "OPTIONS" && req.path.startsWith("/api")) {
+      res.status(403).json({ error: "Origin not allowed by CORS policy." });
+      return;
+    }
+    next();
+  });
+  const rateHits = /* @__PURE__ */ new Map();
+  app.use("/api", (req, res, next) => {
+    const key = req.ip || "unknown";
+    const now = Date.now();
+    const recent = (rateHits.get(key) ?? []).filter((t) => now - t < 6e4);
+    if (recent.length >= 180) {
+      res.status(429).json({ error: "Too many API requests. Please wait a moment and try again." });
+      return;
+    }
+    recent.push(now);
+    rateHits.set(key, recent);
+    if (rateHits.size > 5e3) rateHits.clear();
+    next();
+  });
+  app.use("/api/integrations/github", createGitHubWebhookRouter());
+  app.use("/api/security", createSecurityApiRouter());
+  app.use(express2.json({ limit: "64kb" }));
+  app.post("/api/problem-finder", async (req, res) => {
+    const query = sanitizeText(req.body?.query, 1e3);
+    if (!query || query.length < 3) {
+      res.status(400).json({ error: "Please describe what you need help with (at least 3 characters)." });
+      return;
+    }
+    const ai = getGeminiClient2();
+    if (!ai) {
+      res.json(keywordRouteProblem(query, "AI routing not configured"));
+      return;
+    }
+    try {
+      const systemInstruction = `You are the request classifier for COMMONLY, an everyday problem-solving web app.
+Classify the user's request into ONLY ONE of these exact working tools. Never invent tools or URLs.
+Available tools:
+- "form-scholarship": Scholarship application letter (guided 10-step builder with A4 PDF export).
+- "form-pdf-upload": Upload & fill a blank fillable PDF form with plain-language field help.
+- "form-autofill-assistant": Auto-fill forms on the user's behalf from their non-sensitive saved profile (pasted fields or fillable PDF), flagging sensitive fields to keep blank.
+- "biz-invoice": Client / GST / tax invoice builder with A4 PDF export.
+- "biz-proposal": Software project proposal & Statement of Work (SOW) generator.
+- "biz-bug-report": QA bug report & incident postmortem builder (Markdown / PDF).
+- "biz-meeting-notes": Turn raw meeting notes into summary, decisions, and action items.
+- "biz-nda-explainer": Plain-language explainer for NDA, SLA, or contract clauses.
+- "biz-release-checklist": Interactive software launch & deployment checklist.
+- "biz-prd": Product Requirements Document (PRD) & API specification brief builder.
+- "biz-support-reply": Calm customer support, SLA breach, billing dispute, or outage update reply writer.
+- "biz-hr-docs": Hiring & HR document generator (job description, offer letter, internship/experience letter).
+- "biz-sop": Standard Operating Procedure (SOP) & team runbook builder.
+- "biz-security-policy": Baseline security incident response plan, acceptable use note, or privacy policy summary.
+- "biz-vendor-eval": Weighted vendor, SaaS, or supplier comparison decision matrix.
+- "tool-image-to-pdf": Convert JPG/PNG images into a PDF locally in the browser.
+- "tool-pdf-merge": Combine multiple PDF files in the browser.
+- "tool-pdf-compress": Optimize/compress a PDF file in the browser.
+- "tool-image-resize": Resize JPG/PNG image dimensions and quality in the browser.
+- "doc-application-letter": Formal application or request letter builder (A4 PDF).
+- "doc-cover-letter": Job or internship cover letter builder (A4 PDF).
+- "doc-resume": Editable resume builder (A4 PDF).
+- "help-complaint-letter": Complaint, refund request, or warranty claim letter draft.
+- "help-bill-explainer": Plain-language explainer for pasted utility bills, invoices, or notices.
+- "none": Use when the request is outside all tools above (e.g., medical diagnosis, coding, legal representation, filing taxes, booking travel, etc.).
+
+Return up to 2 short, practical follow-up questions only if helpful to pre-fill the matched tool (otherwise return an empty array).`;
+      const interaction = await withTimeout2(
+        ai.interactions.create({
+          model: "gemini-4-hydrogen",
+          input: query,
+          system_instruction: systemInstruction,
+          generation_config: { thinking_level: "low" },
+          store: false,
+          response_format: {
+            type: "text",
+            mime_type: "application/json",
+            schema: {
+              type: "object",
+              properties: {
+                category: { type: "string" },
+                tool: {
+                  type: "string",
+                  enum: [
+                    "form-scholarship",
+                    "form-pdf-upload",
+                    "form-autofill-assistant",
+                    "biz-invoice",
+                    "biz-proposal",
+                    "biz-bug-report",
+                    "biz-meeting-notes",
+                    "biz-nda-explainer",
+                    "biz-release-checklist",
+                    "biz-prd",
+                    "biz-support-reply",
+                    "biz-hr-docs",
+                    "biz-sop",
+                    "biz-security-policy",
+                    "biz-vendor-eval",
+                    "tool-image-to-pdf",
+                    "tool-pdf-merge",
+                    "tool-pdf-compress",
+                    "tool-image-resize",
+                    "doc-application-letter",
+                    "doc-cover-letter",
+                    "doc-resume",
+                    "help-complaint-letter",
+                    "help-bill-explainer",
+                    "none"
+                  ]
+                },
+                title: { type: "string" },
+                summary: { type: "string" },
+                followUps: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    properties: {
+                      id: { type: "string" },
+                      question: { type: "string" },
+                      placeholder: { type: "string" },
+                      type: { type: "string", enum: ["text", "textarea", "select"] },
+                      options: { type: "array", items: { type: "string" } }
+                    },
+                    required: ["id", "question", "placeholder", "type"]
+                  }
+                }
+              },
+              required: ["category", "tool", "title", "summary", "followUps"]
+            }
+          }
+        })
+      );
+      const rawText = interaction.output_text?.trim();
+      if (!rawText) {
+        res.json(keywordRouteProblem(query, "AI routing returned an empty response \u2014 using keyword routing"));
+        return;
+      }
+      const parsed = JSON.parse(rawText);
+      const toolId = VALID_TOOL_IDS.has(parsed.tool) ? parsed.tool : "none";
+      const followUps = Array.isArray(parsed.followUps) ? parsed.followUps.slice(0, 3).map((q, idx) => ({
+        id: sanitizeText(q.id, 40) || `q_${idx}`,
+        question: sanitizeText(q.question, 160),
+        placeholder: sanitizeText(q.placeholder, 100),
+        type: q.type === "select" ? "select" : q.type === "textarea" ? "textarea" : "text",
+        options: Array.isArray(q.options) ? q.options.slice(0, 6).map((o) => sanitizeText(o, 60)) : void 0
+      })) : [];
+      res.json({
+        category: sanitizeText(parsed.category, 60) || "General",
+        tool: toolId,
+        title: sanitizeText(parsed.title, 120) || "Recommended solution",
+        summary: sanitizeText(parsed.summary, 320) || "",
+        followUps,
+        matched: toolId !== "none",
+        mode: "ai"
+      });
+    } catch {
+      res.json(keywordRouteProblem(query, "AI routing not configured"));
+    }
+  });
+  app.post("/api/explain-pdf-fields", async (req, res) => {
+    const rawFields = req.body?.fields;
+    if (!Array.isArray(rawFields) || rawFields.length === 0) {
+      res.status(400).json({ error: "No PDF form field metadata was provided." });
+      return;
+    }
+    const fields = rawFields.slice(0, 80).map((f) => ({
+      name: sanitizeText(f?.name, 120),
+      type: sanitizeText(f?.type, 40) || "text",
+      options: Array.isArray(f?.options) ? f.options.slice(0, 20).map((o) => sanitizeText(o, 60)).filter(Boolean) : void 0
+    }));
+    const ai = getGeminiClient2();
+    if (!ai) {
+      res.json({
+        mode: "fallback",
+        note: "AI field explanation not configured \u2014 showing readable field labels.",
+        explanations: fields.map((f) => ({
+          name: f.name,
+          ...humanizeFieldName(f.name)
+        }))
+      });
+      return;
+    }
+    try {
+      const interaction = await withTimeout2(
+        ai.interactions.create({
+          model: "gemini-4-hydrogen",
+          input: JSON.stringify(fields),
+          system_instruction: "You explain PDF AcroForm field names in plain, simple everyday English so anyone can fill them accurately. Never ask for passwords, OTPs, PINs, or payment card numbers; if a field looks sensitive, warn the user to leave it blank or verify on the official portal. Return one entry per field name.",
+          generation_config: { thinking_level: "low" },
+          store: false,
+          response_format: {
+            type: "text",
+            mime_type: "application/json",
+            schema: {
+              type: "object",
+              properties: {
+                explanations: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    properties: {
+                      name: { type: "string" },
+                      label: { type: "string" },
+                      help: { type: "string" },
+                      example: { type: "string" }
+                    },
+                    required: ["name", "label", "help"]
+                  }
+                }
+              },
+              required: ["explanations"]
+            }
+          }
+        })
+      );
+      const parsed = JSON.parse(interaction.output_text?.trim() || "{}");
+      const byName = /* @__PURE__ */ new Map();
+      for (const item of parsed.explanations ?? []) {
+        if (item?.name) {
+          byName.set(item.name, {
+            name: item.name,
+            label: sanitizeText(item.label, 100) || humanizeFieldName(item.name).label,
+            help: sanitizeText(item.help, 240) || humanizeFieldName(item.name).help,
+            example: item.example ? sanitizeText(item.example, 80) : void 0
+          });
+        }
+      }
+      res.json({
+        mode: "ai",
+        explanations: fields.map((f) => byName.get(f.name) ?? { name: f.name, ...humanizeFieldName(f.name) })
+      });
+    } catch {
+      res.json({
+        mode: "fallback",
+        note: "AI field explanation not configured \u2014 showing readable field labels.",
+        explanations: fields.map((f) => ({
+          name: f.name,
+          ...humanizeFieldName(f.name)
+        }))
+      });
+    }
+  });
+  app.post("/api/explain-bill", async (req, res) => {
+    const text2 = sanitizeText(req.body?.text, 6e3);
+    if (!text2 || text2.length < 15) {
+      res.status(400).json({ error: "Please paste at least 15 characters from your bill or notice." });
+      return;
+    }
+    const ai = getGeminiClient2();
+    if (!ai) {
+      res.json(localExplainBill(text2, "AI explainer not configured \u2014 showing local text breakdown."));
+      return;
+    }
+    try {
+      const interaction = await withTimeout2(
+        ai.interactions.create({
+          model: "gemini-4-hydrogen",
+          input: text2,
+          system_instruction: "Explain the pasted utility bill, invoice, fee notice, or official notice in clear, plain everyday language. Extract key charges/line items, important dates or action steps, and things to double-check. Keep tone calm and practical. Do not give legal or financial advice; include a short guidance-only disclaimer.",
+          generation_config: { thinking_level: "low" },
+          store: false,
+          response_format: {
+            type: "text",
+            mime_type: "application/json",
+            schema: {
+              type: "object",
+              properties: {
+                summary: { type: "string" },
+                lineItems: { type: "array", items: { type: "string" } },
+                actionSteps: { type: "array", items: { type: "string" } },
+                cautions: { type: "array", items: { type: "string" } },
+                disclaimer: { type: "string" }
+              },
+              required: ["summary", "lineItems", "actionSteps", "cautions", "disclaimer"]
+            }
+          }
+        })
+      );
+      const parsed = JSON.parse(interaction.output_text?.trim() || "{}");
+      res.json({
+        summary: sanitizeText(parsed.summary, 600) || "Plain-language summary generated.",
+        lineItems: Array.isArray(parsed.lineItems) ? parsed.lineItems.slice(0, 12).map((s) => sanitizeText(s, 180)).filter(Boolean) : [],
+        actionSteps: Array.isArray(parsed.actionSteps) ? parsed.actionSteps.slice(0, 8).map((s) => sanitizeText(s, 200)).filter(Boolean) : [],
+        cautions: Array.isArray(parsed.cautions) ? parsed.cautions.slice(0, 6).map((s) => sanitizeText(s, 200)).filter(Boolean) : [],
+        disclaimer: sanitizeText(parsed.disclaimer, 180) || "Guidance only \u2014 not legal, financial, or official advice.",
+        mode: "ai"
+      });
+    } catch {
+      res.json(localExplainBill(text2, "AI explainer not configured \u2014 showing local text breakdown."));
+    }
+  });
+  const SENSITIVE_FIELD_RE = /\b(password|passcode|otp|pin|cvv|cvc|card\s*number|credit\s*card|debit\s*card|bank\s*account|ifsc|routing\s*number|aadhaar|aadhar|pan\s*number|ssn|social\s*security|passport\s*number|driver'?s?\s*licen[cs]e|secret|api\s*key|token|signature)\b/i;
+  function localAutoFillField(fieldName, profile, goalNote) {
+    if (SENSITIVE_FIELD_RE.test(fieldName)) {
+      return {
+        value: "",
+        reason: "Sensitive field detected. Leave blank here and enter it directly only on the official portal.",
+        status: "sensitive"
+      };
+    }
+    const f = fieldName.toLowerCase();
+    const today = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
+    if (/\b(full\s*name|applicant\s*name|student\s*name|candidate|contact\s*name|your\s*name|name)\b/.test(f) && !/\b(company|school|college|university|institution|project|scholarship|course|manager|father|mother|parent)\b/.test(f)) {
+      return profile.fullName ? { value: profile.fullName, reason: "Matched from your saved Full Name.", status: "filled" } : { value: "", reason: "Add your Full Name to your profile to auto-fill.", status: "needs_review" };
+    }
+    if (/\b(first\s*name|given\s*name)\b/.test(f)) {
+      const first = profile.fullName.split(/\s+/)[0] || "";
+      return first ? { value: first, reason: "Extracted first name from your profile.", status: "filled" } : { value: "", reason: "Add your Full Name to your profile.", status: "needs_review" };
+    }
+    if (/\b(last\s*name|surname|family\s*name)\b/.test(f)) {
+      const parts = profile.fullName.split(/\s+/);
+      const last = parts.length > 1 ? parts.slice(1).join(" ") : "";
+      return last ? { value: last, reason: "Extracted last name from your profile.", status: "filled" } : { value: "", reason: "Add your last name in your profile.", status: "needs_review" };
+    }
+    if (/\b(e-?mail|mail\s*id)\b/.test(f)) {
+      return profile.email ? { value: profile.email, reason: "Matched from your saved Email.", status: "filled" } : { value: "", reason: "Add your Email in your profile.", status: "needs_review" };
+    }
+    if (/\b(phone|mobile|contact\s*number|tel|whatsapp|cell)\b/.test(f)) {
+      return profile.phone ? { value: profile.phone, reason: "Matched from your saved Phone.", status: "filled" } : { value: "", reason: "Add your Phone number in your profile.", status: "needs_review" };
+    }
+    if (/\b(dob|date\s*of\s*birth|birth\s*date|birthday)\b/.test(f)) {
+      return profile.dob ? { value: profile.dob, reason: "Matched from your saved Date of Birth.", status: "filled" } : { value: "", reason: "Enter your date of birth.", status: "needs_review" };
+    }
+    if (/\b(address|street|mailing|residence|location)\b/.test(f)) {
+      const val = [profile.address, profile.city].filter(Boolean).join(", ");
+      return val ? { value: val, reason: "Combined from your saved Address and City.", status: "filled" } : { value: "", reason: "Add your address or city in your profile.", status: "needs_review" };
+    }
+    if (/\b(city|town|district|state)\b/.test(f)) {
+      return profile.city ? { value: profile.city, reason: "Matched from your saved City.", status: "filled" } : { value: "", reason: "Add your city in your profile.", status: "needs_review" };
+    }
+    if (/\b(company|organisation|organization|employer|vendor|agency|college|school|university|institution)\b/.test(f)) {
+      return profile.organization ? { value: profile.organization, reason: "Matched from your saved Organization / College.", status: "filled" } : { value: "", reason: "Add your company or college name.", status: "needs_review" };
+    }
+    if (/\b(role|title|designation|position|course|program|degree|year|branch|department)\b/.test(f)) {
+      return profile.roleOrCourse ? { value: profile.roleOrCourse, reason: "Matched from your saved Role / Course.", status: "filled" } : { value: "", reason: "Add your role or course.", status: "needs_review" };
+    }
+    if (/\b(education|qualification|academic|background|degree|gpa|cgpa|experience|skills)\b/.test(f)) {
+      return profile.educationOrBackground ? { value: profile.educationOrBackground, reason: "Matched from your saved Background summary.", status: "filled" } : { value: "", reason: "Add your education or experience summary.", status: "needs_review" };
+    }
+    if (/\b(website|portfolio|linkedin|github|url|link)\b/.test(f)) {
+      return profile.websiteOrPortfolio ? { value: profile.websiteOrPortfolio, reason: "Matched from your saved Portfolio / Website.", status: "filled" } : { value: "", reason: "Optional \u2014 add a portfolio or company URL.", status: "needs_review" };
+    }
+    if (/\b(gst|gstin|tax\s*id|ein|vat|business\s*reg)\b/.test(f)) {
+      return profile.taxOrGst ? { value: profile.taxOrGst, reason: "Matched from your saved Business Tax / GST label.", status: "filled" } : { value: "", reason: "Enter your official business tax/GST ID only when required.", status: "needs_review" };
+    }
+    if (/\b(date|today|submission\s*date)\b/.test(f)) {
+      return { value: today, reason: "Filled with today's date (YYYY-MM-DD).", status: "filled" };
+    }
+    if (/\b(reason|purpose|statement|bio|about|summary|description|message|cover|why|goal|objective|notes|comments|details)\b/.test(f)) {
+      const drafted = goalNote || profile.bioOrPurpose;
+      return drafted ? {
+        value: drafted,
+        reason: goalNote ? "Drafted from your form goal note. Please review before submitting." : "Drafted from your saved Bio / Purpose. Please review.",
+        status: "needs_review"
+      } : { value: "", reason: "Add a short goal note above so we can draft this answer.", status: "needs_review" };
+    }
+    if (/\b(subject|topic|title)\b/.test(f) && goalNote) {
+      return {
+        value: goalNote.slice(0, 120),
+        reason: "Suggested from your form goal note.",
+        status: "needs_review"
+      };
+    }
+    return {
+      value: "",
+      reason: "Could not match this field automatically \u2014 please fill it in manually.",
+      status: "needs_review"
+    };
+  }
+  app.post("/api/auto-fill-form", async (req, res) => {
+    const rawFields = req.body?.fields;
+    if (!Array.isArray(rawFields) || rawFields.length === 0) {
+      res.status(400).json({ error: "Please provide at least one form field to auto-fill." });
+      return;
+    }
+    const fields = rawFields.slice(0, 60).map((f) => {
+      if (typeof f === "string") return sanitizeText(f, 160);
+      if (f && typeof f === "object" && "name" in f) {
+        return sanitizeText(f.name, 160);
+      }
+      return "";
+    }).filter(Boolean);
+    if (fields.length === 0) {
+      res.status(400).json({ error: "No valid form field labels were found." });
+      return;
+    }
+    const p = req.body?.profile ?? {};
+    const profile = {
+      fullName: sanitizeText(p.fullName, 120),
+      email: sanitizeText(p.email, 160),
+      phone: sanitizeText(p.phone, 40),
+      dob: sanitizeText(p.dob, 30),
+      city: sanitizeText(p.city, 100),
+      address: sanitizeText(p.address, 260),
+      organization: sanitizeText(p.organization, 160),
+      roleOrCourse: sanitizeText(p.roleOrCourse, 140),
+      educationOrBackground: sanitizeText(p.educationOrBackground, 500),
+      bioOrPurpose: sanitizeText(p.bioOrPurpose, 800),
+      websiteOrPortfolio: sanitizeText(p.websiteOrPortfolio, 200),
+      taxOrGst: sanitizeText(p.taxOrGst, 60)
+    };
+    const goalNote = sanitizeText(req.body?.goalNote, 800);
+    const safeFields = fields.filter((name) => !SENSITIVE_FIELD_RE.test(name));
+    const localMap = /* @__PURE__ */ new Map();
+    for (const name of fields) {
+      localMap.set(name, localAutoFillField(name, profile, goalNote));
+    }
+    const ai = getGeminiClient2();
+    if (!ai || safeFields.length === 0) {
+      res.json({
+        mode: "fallback",
+        note: ai ? "Sensitive fields were kept blank for your safety." : "Auto-filled locally using your saved profile and form goal.",
+        results: fields.map((name) => ({ name, ...localMap.get(name) }))
+      });
+      return;
+    }
+    try {
+      const interaction = await withTimeout2(
+        ai.interactions.create({
+          model: "gemini-helium",
+          input: JSON.stringify({
+            formFields: safeFields,
+            userProfile: profile,
+            goalNote,
+            today: (/* @__PURE__ */ new Date()).toISOString().slice(0, 10)
+          }),
+          system_instruction: 'You are COMMONLY Form Auto-Fill Assistant. Draft accurate, concise answers to formFields strictly from userProfile and goalNote. NEVER invent facts, IDs, grades, salaries, dates, or legal claims that are not supported by userProfile or goalNote; if unknown, return empty value "" and status "needs_review" with a short plain-English reason. NEVER populate passwords, OTPs, PINs, card numbers, bank accounts, Aadhaar, PAN, SSN, or passport numbers (set status "sensitive" and value ""). Mark drafted prose answers (bio, purpose, message, reason) as "needs_review" so the user reviews them before submitting. Return one entry per field in formFields.',
+          generation_config: { thinking_level: "low" },
+          store: false,
+          response_format: {
+            type: "text",
+            mime_type: "application/json",
+            schema: {
+              type: "object",
+              properties: {
+                results: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    properties: {
+                      name: { type: "string" },
+                      value: { type: "string" },
+                      reason: { type: "string" },
+                      status: { type: "string", enum: ["filled", "needs_review", "sensitive"] }
+                    },
+                    required: ["name", "value", "reason", "status"]
+                  }
+                }
+              },
+              required: ["results"]
+            }
+          }
+        })
+      );
+      const parsed = JSON.parse(interaction.output_text?.trim() || "{}");
+      const aiMap = /* @__PURE__ */ new Map();
+      for (const item of parsed.results ?? []) {
+        if (!item?.name) continue;
+        if (SENSITIVE_FIELD_RE.test(item.name) || item.status === "sensitive") {
+          aiMap.set(item.name, {
+            value: "",
+            reason: "Sensitive field detected. Leave blank here and enter it directly on the official portal.",
+            status: "sensitive"
+          });
+        } else {
+          aiMap.set(item.name, {
+            value: sanitizeText(item.value, 1500),
+            reason: sanitizeText(item.reason, 220) || "Drafted from your profile.",
+            status: item.status === "filled" && item.value ? "filled" : "needs_review"
+          });
+        }
+      }
+      res.json({
+        mode: "ai",
+        results: fields.map((name) => ({
+          name,
+          ...SENSITIVE_FIELD_RE.test(name) ? localMap.get(name) : aiMap.get(name) ?? localMap.get(name)
+        }))
+      });
+    } catch {
+      res.json({
+        mode: "fallback",
+        note: "Auto-filled locally using your saved profile and form goal.",
+        results: fields.map((name) => ({ name, ...localMap.get(name) }))
+      });
+    }
+  });
+  function localMeetingNotesExtract(text2) {
+    const lines = text2.split(/\r?\n/).map((l) => l.replace(/^[-*•\d.)\s]+/, "").trim()).filter(Boolean);
+    const actionItems = lines.filter(
+      (l) => /\b(todo|action|will|needs? to|follow up|assign|due|by (mon|tue|wed|thu|fri|sat|sun|tomorrow|next)|deadline|owner|fix|ship|send|prepare|review)\b/i.test(l)
+    );
+    const decisions = lines.filter(
+      (l) => /\b(decided|agreed|approved|confirmed|ship|launch|go with|finalized|chosen)\b/i.test(l)
+    );
+    const openQuestions = lines.filter((l) => l.includes("?") || /\b(tbd|open question|unclear|pending|confirm)\b/i.test(l));
+    return {
+      summary: lines.slice(0, 3).join(" ").slice(0, 420) || "Notes parsed into sections below.",
+      decisions: decisions.length > 0 ? decisions.slice(0, 8) : ["Review the notes below to confirm final decisions."],
+      actionItems: actionItems.length > 0 ? actionItems.slice(0, 10) : lines.slice(0, 5),
+      openQuestions: openQuestions.length > 0 ? openQuestions.slice(0, 6) : []
+    };
+  }
+  function localNdaExplain(text2) {
+    const lower = text2.toLowerCase();
+    const obligations = [];
+    const watchOuts = [];
+    if (/confidential|non[- ]?disclosure/.test(lower)) {
+      obligations.push("Both or specified parties must keep shared non-public information private and use it only for the agreed purpose.");
+    }
+    if (/ip|intellectual property|work product|ownership|assign/.test(lower)) {
+      obligations.push("Check who owns code, designs, and deliverables created during the project.");
+      watchOuts.push("IP assignment wording may transfer ownership of reusable templates or background libraries unless excluded.");
+    }
+    if (/terminat|cancel|notice/.test(lower)) {
+      obligations.push("Review the written notice period required before either side can end the agreement.");
+    }
+    if (/indemnif|liability|damages/.test(lower)) {
+      watchOuts.push("Look for liability caps \u2014 uncapped indemnity can expose a small software team to high financial risk.");
+    }
+    if (/non[- ]?compete|non[- ]?solicit|exclusiv/.test(lower)) {
+      watchOuts.push("Exclusivity or non-compete clauses may restrict working with similar clients or industries.");
+    }
+    if (/payment|invoice|net\s*\d+|fee/.test(lower)) {
+      obligations.push("Confirm payment milestones, invoice due window (e.g., Net 15 / Net 30), and late-fee terms.");
+    }
+    const durations = text2.match(/\b\d+\s*(?:days?|months?|years?)\b/gi) ?? [];
+    if (durations.length > 0) {
+      obligations.push(`Timeframes mentioned in the text: ${Array.from(new Set(durations)).slice(0, 6).join(", ")}.`);
+    }
+    return {
+      summary: `Scanned ${text2.split(/\s+/).length} words of contract text for everyday obligations, deadlines, and clauses worth double-checking.`,
+      obligations: obligations.length > 0 ? obligations : ["Double-check who is bound by the clause, what action is required, and how long it applies."],
+      watchOuts: watchOuts.length > 0 ? watchOuts : ["Confirm exact definitions, survival period after termination, and governing law/jurisdiction."],
+      disclaimer: "Guidance only \u2014 not legal advice. Consult a qualified lawyer before signing."
+    };
+  }
+  app.post("/api/company-draft", async (req, res) => {
+    const task = sanitizeText(req.body?.task, 40);
+    const input = sanitizeText(req.body?.input, 6e3);
+    if (!input || input.length < 10) {
+      res.status(400).json({ error: "Please enter a bit more detail (at least 10 characters)." });
+      return;
+    }
+    const ai = getGeminiClient2();
+    if (task === "meeting-notes") {
+      if (!ai) {
+        res.json({ mode: "fallback", ...localMeetingNotesExtract(input) });
+        return;
+      }
+      try {
+        const interaction = await withTimeout2(
+          ai.interactions.create({
+            model: "gemini-helium",
+            input,
+            system_instruction: "Extract a concise summary, concrete decisions made, clear action items (include owner/due date if mentioned), and open questions from raw software team or client meeting notes. Do not invent facts or owners.",
+            generation_config: { thinking_level: "low" },
+            store: false,
+            response_format: {
+              type: "text",
+              mime_type: "application/json",
+              schema: {
+                type: "object",
+                properties: {
+                  summary: { type: "string" },
+                  decisions: { type: "array", items: { type: "string" } },
+                  actionItems: { type: "array", items: { type: "string" } },
+                  openQuestions: { type: "array", items: { type: "string" } }
+                },
+                required: ["summary", "decisions", "actionItems", "openQuestions"]
+              }
+            }
+          })
+        );
+        const parsed = JSON.parse(interaction.output_text?.trim() || "{}");
+        res.json({
+          mode: "ai",
+          summary: sanitizeText(parsed.summary, 600),
+          decisions: Array.isArray(parsed.decisions) ? parsed.decisions.slice(0, 10).map((s) => sanitizeText(s, 240)).filter(Boolean) : [],
+          actionItems: Array.isArray(parsed.actionItems) ? parsed.actionItems.slice(0, 12).map((s) => sanitizeText(s, 260)).filter(Boolean) : [],
+          openQuestions: Array.isArray(parsed.openQuestions) ? parsed.openQuestions.slice(0, 8).map((s) => sanitizeText(s, 240)).filter(Boolean) : []
+        });
+      } catch {
+        res.json({ mode: "fallback", ...localMeetingNotesExtract(input) });
+      }
+      return;
+    }
+    if (task === "nda-explainer") {
+      if (!ai) {
+        res.json({ mode: "fallback", ...localNdaExplain(input) });
+        return;
+      }
+      try {
+        const interaction = await withTimeout2(
+          ai.interactions.create({
+            model: "gemini-helium",
+            input,
+            system_instruction: "Explain the pasted NDA, SLA, freelance contract, or MSA clause in calm, plain everyday English for a software founder or student. List key obligations/deadlines and practical watch-outs. Do not give legal advice; include a short guidance-only disclaimer.",
+            generation_config: { thinking_level: "low" },
+            store: false,
+            response_format: {
+              type: "text",
+              mime_type: "application/json",
+              schema: {
+                type: "object",
+                properties: {
+                  summary: { type: "string" },
+                  obligations: { type: "array", items: { type: "string" } },
+                  watchOuts: { type: "array", items: { type: "string" } },
+                  disclaimer: { type: "string" }
+                },
+                required: ["summary", "obligations", "watchOuts", "disclaimer"]
+              }
+            }
+          })
+        );
+        const parsed = JSON.parse(interaction.output_text?.trim() || "{}");
+        res.json({
+          mode: "ai",
+          summary: sanitizeText(parsed.summary, 600),
+          obligations: Array.isArray(parsed.obligations) ? parsed.obligations.slice(0, 10).map((s) => sanitizeText(s, 260)).filter(Boolean) : [],
+          watchOuts: Array.isArray(parsed.watchOuts) ? parsed.watchOuts.slice(0, 8).map((s) => sanitizeText(s, 260)).filter(Boolean) : [],
+          disclaimer: sanitizeText(parsed.disclaimer, 200) || "Guidance only \u2014 not legal advice."
+        });
+      } catch {
+        res.json({ mode: "fallback", ...localNdaExplain(input) });
+      }
+      return;
+    }
+    const textDraftPrompts = {
+      proposal: "Polish the provided software project brief into a clean, realistic, plain-English Statement of Work / Proposal body (plain text, no markdown stars). Include Objective, Scope of Work, Deliverables, Timeline, Out of Scope, and Acceptance Criteria. Never invent pricing or metrics not present in the input.",
+      prd: "Turn the provided feature or product notes into a crisp, practical Product Requirements Document (PRD) in plain text (no markdown stars or hashtags). Include Problem Statement, Target Users, User Stories, Functional & API Notes, Edge Cases, Acceptance Criteria, and Success Metrics to track. Do not invent fake numbers or guarantees.",
+      "support-reply": "Rewrite the provided customer support issue into a calm, empathetic, clear, and professional email reply in plain text (no markdown). Acknowledge the frustration without blaming the customer, state only the facts provided, explain clear next steps and timelines, and keep placeholders in brackets if details are missing. Never promise refunds or legal commitments not stated in the input.",
+      "hr-docs": "Polish the provided HR draft (job description, offer letter, internship certificate, or experience letter) into clean, fair, professional plain text suitable for A4 PDF export (no markdown stars). Preserve exact role, dates, company name, and compensation; use bracketed placeholders for missing fields. Do not invent company policies.",
+      sop: "Structure the provided rough workflow notes into a clear Standard Operating Procedure (SOP) in plain text (no markdown stars). Include Purpose, Owner & Audience, Prerequisites, Numbered Steps, Quality Check, and Escalation Path. Keep language simple and actionable for new team members.",
+      "security-policy": "Polish the provided company security or privacy draft into a clear, plain-language internal baseline document in plain text (no markdown stars). Include Scope, Core Responsibilities, Practical Safeguards, Incident Escalation Steps, and a brief note that this is a starter template for internal review and not legal or certification advice."
+    };
+    const promptInstruction = textDraftPrompts[task];
+    if (promptInstruction) {
+      if (!ai) {
+        res.json({ mode: "fallback", draft: input });
+        return;
+      }
+      try {
+        const interaction = await withTimeout2(
+          ai.interactions.create({
+            model: "gemini-helium",
+            input,
+            system_instruction: promptInstruction,
+            generation_config: { thinking_level: "low" },
+            store: false
+          })
+        );
+        res.json({ mode: "ai", draft: sanitizeText(interaction.output_text, 4500) || input });
+      } catch {
+        res.json({ mode: "fallback", draft: input });
+      }
+      return;
+    }
+    res.status(400).json({ error: "Unsupported draft task." });
+  });
+  if (!IS_PROD) {
+    const { createServer: createViteServer } = await import("vite");
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: "spa"
+    });
+    app.use(vite.middlewares);
+  } else if (SERVE_STATIC) {
+    const distDir = path2.resolve(__dirname, "dist");
+    app.use(express2.static(distDir));
+    app.get("*", (req, res) => {
+      if (req.path.startsWith("/api/")) {
+        res.status(404).json({ error: "API route not found." });
+        return;
+      }
+      const indexFile = path2.join(distDir, "index.html");
+      if (fs2.existsSync(indexFile)) {
+        res.sendFile(indexFile);
+      } else {
+        res.status(404).send("Build output not found. Run npm run build first.");
+      }
+    });
+  } else {
+    app.use("/api", (_req, res) => {
+      res.status(404).json({ error: "API route not found." });
+    });
+    app.get("/", (_req, res) => {
+      res.json({ status: "ok", service: "commonly-api" });
+    });
+  }
+  app.listen(PORT, "0.0.0.0", () => {
+    console.log(`COMMONLY server listening on http://0.0.0.0:${PORT}`);
+  });
+}
+createServer().catch((err) => {
+  console.error("Failed to start server:", err);
+  process.exit(1);
+});

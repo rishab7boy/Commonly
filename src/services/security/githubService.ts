@@ -41,7 +41,11 @@ export function createGitHubAppJwt(): string {
     throw new Error('GitHub App credentials (GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY) are not configured.');
   }
 
-  const pemKey = rawKey.replace(/\\n/g, '\n');
+  const pemKey = rawKey
+    .replace(/^["']|["']$/g, '')
+    .replace(/\\n/g, '\n')
+    .replace(/\r\n/g, '\n')
+    .trim();
   const now = Math.floor(Date.now() / 1000);
   const header = base64Url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
   const payload = base64Url(

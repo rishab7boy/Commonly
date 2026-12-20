@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { BrandMark } from '../BrandMark';
+import { UserAvatar } from '../UserAvatar';
 import { useSecurityAuth } from '../../contexts/SecurityAuthContext';
 import type { AppRoute } from '../../types/commonly';
 
@@ -76,7 +77,7 @@ export function SecurityLayout({
                 COMMONLY
               </p>
               <p className="text-[11px] font-medium text-neutral-500 dark:text-neutral-400">
-                Security Platform
+                Workspace
               </p>
             </div>
           </button>
@@ -156,14 +157,28 @@ export function SecurityLayout({
 
       {/* Bottom account box */}
       <div className="space-y-2 border-t border-neutral-200 pt-4 px-2 dark:border-neutral-800">
-        <div className="min-w-0">
-          <p className="truncate text-xs font-semibold text-neutral-900 dark:text-white">
-            {user?.displayName || 'Workspace Member'}
-          </p>
-          <p className="truncate text-[11px] text-neutral-500 dark:text-neutral-400">
-            {user?.email} · {activeOrg?.role === 'admin' ? 'Admin' : 'Developer'}
-          </p>
-        </div>
+        <button
+          type="button"
+          onClick={() => handleNav('/profile')}
+          className="flex w-full items-center gap-2.5 rounded-xl p-1.5 text-left transition-colors hover:bg-neutral-100 dark:hover:bg-neutral-900"
+        >
+          <UserAvatar
+            displayName={user?.displayName}
+            username={user?.username}
+            email={user?.email}
+            color={user?.avatarColor}
+            size="sm"
+          />
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-xs font-semibold text-neutral-900 dark:text-white">
+              {user?.displayName || 'Workspace Member'}
+            </p>
+            <p className="truncate text-[11px] text-neutral-500 dark:text-neutral-400">
+              {user?.username ? `@${user.username}` : user?.email || 'Profile'} ·{' '}
+              {activeOrg?.role === 'admin' ? 'Admin' : 'Member'}
+            </p>
+          </div>
+        </button>
         <div className="flex items-center gap-2">
           <button
             type="button"
@@ -222,7 +237,7 @@ export function SecurityLayout({
             </button>
             <div className="min-w-0">
               <p className="truncate text-sm font-semibold text-neutral-950 dark:text-white">
-                {activeOrg?.orgName || 'Commonly Security'}
+                {activeOrg?.orgName || 'Commonly'}
               </p>
               <p className="truncate text-xs text-neutral-500 dark:text-neutral-400">
                 DISCOVER · ANALYSE · PRIORITISE · ASSIGN · RESOLVE · VERIFY

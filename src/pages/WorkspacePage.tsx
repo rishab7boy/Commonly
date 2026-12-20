@@ -308,7 +308,7 @@ function InvoiceBuilder() {
                   value={it.description}
                   onChange={(e) => updateItem(idx, { description: e.target.value })}
                   placeholder="Service or deliverable"
-                  className="col-span-6 min-h-[40px] rounded-lg border border-neutral-200 bg-neutral-50 px-3 text-sm text-neutral-950 focus:border-neutral-950 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#0B0B0B] dark:text-white dark:focus:border-white"
+                  className="col-span-6 min-h-[40px] rounded-lg border border-neutral-200 bg-neutral-50 px-3 text-sm text-neutral-950 focus:border-neutral-950 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#0B0B0B] dark:text-white dark:focus:bg-[#0B0B0B] dark:focus:border-white"
                 />
                 <input
                   type="number"
@@ -316,7 +316,7 @@ function InvoiceBuilder() {
                   value={it.qty}
                   onChange={(e) => updateItem(idx, { qty: Number(e.target.value) })}
                   aria-label="Quantity"
-                  className="col-span-2 min-h-[40px] rounded-lg border border-neutral-200 bg-neutral-50 px-2 text-sm tabular-nums text-neutral-950 focus:border-neutral-950 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#0B0B0B] dark:text-white dark:focus:border-white"
+                  className="col-span-2 min-h-[40px] rounded-lg border border-neutral-200 bg-neutral-50 px-2 text-sm tabular-nums text-neutral-950 focus:border-neutral-950 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#0B0B0B] dark:text-white dark:focus:bg-[#0B0B0B] dark:focus:border-white"
                 />
                 <input
                   type="number"
@@ -324,7 +324,7 @@ function InvoiceBuilder() {
                   value={it.rate}
                   onChange={(e) => updateItem(idx, { rate: Number(e.target.value) })}
                   aria-label="Unit rate"
-                  className="col-span-3 min-h-[40px] rounded-lg border border-neutral-200 bg-neutral-50 px-2 text-sm tabular-nums text-neutral-950 focus:border-neutral-950 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#0B0B0B] dark:text-white dark:focus:border-white"
+                  className="col-span-3 min-h-[40px] rounded-lg border border-neutral-200 bg-neutral-50 px-2 text-sm tabular-nums text-neutral-950 focus:border-neutral-950 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#0B0B0B] dark:text-white dark:focus:bg-[#0B0B0B] dark:focus:border-white"
                 />
                 <button
                   type="button"
@@ -346,7 +346,7 @@ function InvoiceBuilder() {
             <select
               value={currency}
               onChange={(e) => setCurrency(e.target.value as 'INR' | 'USD' | 'EUR')}
-              className="min-h-[42px] w-full rounded-xl border border-neutral-200 bg-neutral-50 px-3 text-sm text-neutral-950 focus:border-neutral-950 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#0B0B0B] dark:text-white dark:focus:border-white"
+              className="min-h-[42px] w-full rounded-xl border border-neutral-200 bg-neutral-50 px-3 text-sm text-neutral-950 focus:border-neutral-950 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#0B0B0B] dark:text-white dark:focus:bg-[#0B0B0B] dark:focus:border-white"
             >
               <option value="INR">INR (Rs.)</option>
               <option value="USD">USD ($)</option>
@@ -363,7 +363,7 @@ function InvoiceBuilder() {
             rows={2}
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
-            className="w-full rounded-xl border border-neutral-200 bg-neutral-50 p-3 text-sm text-neutral-950 focus:border-neutral-950 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#0B0B0B] dark:text-white dark:focus:border-white"
+            className="w-full rounded-xl border border-neutral-200 bg-neutral-50 p-3 text-sm text-neutral-950 focus:border-neutral-950 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#0B0B0B] dark:text-white dark:focus:bg-[#0B0B0B] dark:focus:border-white"
           />
         </label>
       </div>
@@ -534,7 +534,7 @@ function ProposalBuilder() {
             value={brief}
             onChange={(e) => setBrief(e.target.value)}
             placeholder="Describe what the client wants built, key screens/features, integrations, and any deadlines..."
-            className="w-full rounded-xl border border-neutral-200 bg-neutral-50 p-3 text-sm text-neutral-950 focus:border-neutral-950 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#0B0B0B] dark:text-white dark:focus:border-white"
+            className="w-full rounded-xl border border-neutral-200 bg-neutral-50 p-3 text-sm text-neutral-950 focus:border-neutral-950 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#0B0B0B] dark:text-white dark:focus:bg-[#0B0B0B] dark:focus:border-white"
           />
         </label>
         {error && <p className="text-xs font-medium text-[#DC2626] dark:text-[#FB7185]">{error}</p>}
@@ -588,7 +588,7 @@ function ProposalBuilder() {
           value={output}
           onChange={(e) => setOutput(e.target.value)}
           placeholder="Your structured proposal / Statement of Work will appear here so you can edit every word before downloading."
-          className="w-full flex-1 rounded-xl border border-neutral-200 bg-neutral-50 p-3 font-mono text-xs leading-relaxed text-neutral-950 focus:border-neutral-950 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#0B0B0B] dark:text-white dark:focus:border-white"
+          className="w-full flex-1 rounded-xl border border-neutral-200 bg-neutral-50 p-3 font-mono text-xs leading-relaxed text-neutral-950 focus:border-neutral-950 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#0B0B0B] dark:text-white dark:focus:bg-[#0B0B0B] dark:focus:border-white"
         />
       </div>
     </div>
@@ -813,7 +813,7 @@ function MeetingNotesTool() {
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
             placeholder={'Agreed to launch v2 landing page next Tuesday.\nAction: Priya will finish mobile QA by Friday.\nAction: Rahul needs to update pricing docs and send invoice to Acme.\nOpen question: Should we keep legacy API active for 30 days?'}
-            className="w-full rounded-xl border border-neutral-200 bg-neutral-50 p-3 text-sm leading-relaxed text-neutral-950 focus:border-neutral-950 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#0B0B0B] dark:text-white dark:focus:border-white"
+            className="w-full rounded-xl border border-neutral-200 bg-neutral-50 p-3 text-sm leading-relaxed text-neutral-950 focus:border-neutral-950 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#0B0B0B] dark:text-white dark:focus:bg-[#0B0B0B] dark:focus:border-white"
           />
         </label>
         {error && <p className="text-xs font-medium text-[#DC2626] dark:text-[#FB7185]">{error}</p>}
@@ -931,7 +931,7 @@ function NdaExplainerTool() {
             value={text}
             onChange={(e) => setText(e.target.value)}
             placeholder="Paste confidentiality, IP ownership, termination notice, or payment clauses here..."
-            className="w-full rounded-xl border border-neutral-200 bg-neutral-50 p-3 text-sm leading-relaxed text-neutral-950 focus:border-neutral-950 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#0B0B0B] dark:text-white dark:focus:border-white"
+            className="w-full rounded-xl border border-neutral-200 bg-neutral-50 p-3 text-sm leading-relaxed text-neutral-950 focus:border-neutral-950 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#0B0B0B] dark:text-white dark:focus:bg-[#0B0B0B] dark:focus:border-white"
           />
         </label>
         {error && <p className="text-xs font-medium text-[#DC2626] dark:text-[#FB7185]">{error}</p>}
@@ -1101,7 +1101,7 @@ function ReleaseChecklistTool() {
             }
           }}
           placeholder="Add a custom launch step..."
-          className="min-h-[42px] flex-1 rounded-xl border border-neutral-200 bg-neutral-50 px-3 text-sm text-neutral-950 focus:border-neutral-950 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#0B0B0B] dark:text-white dark:focus:border-white"
+          className="min-h-[42px] flex-1 rounded-xl border border-neutral-200 bg-neutral-50 px-3 text-sm text-neutral-950 focus:border-neutral-950 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#0B0B0B] dark:text-white dark:focus:bg-[#0B0B0B] dark:focus:border-white"
         />
         <button
           type="button"
@@ -1140,7 +1140,7 @@ function Field({
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
-        className="min-h-[42px] w-full rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2 text-sm text-neutral-950 placeholder:text-neutral-400 focus:border-neutral-950 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#0B0B0B] dark:text-white dark:placeholder:text-neutral-500 dark:focus:border-white"
+        className="min-h-[42px] w-full rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2 text-sm text-neutral-950 placeholder:text-neutral-400 focus:border-neutral-950 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#0B0B0B] dark:text-white dark:focus:bg-[#0B0B0B] dark:placeholder:text-neutral-500 dark:focus:border-white"
       />
     </label>
   );

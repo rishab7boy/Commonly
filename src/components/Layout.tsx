@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
-import { Mail, Menu, Moon, Search, ShieldCheck, Sun, X } from 'lucide-react';
+import { ArrowUpRight, Mail, Menu, Moon, Search, Sun, X } from 'lucide-react';
 import { BrandMark } from './BrandMark';
+import { UserAvatar } from './UserAvatar';
 import { getTranslations } from '../i18n/translations';
 import { useSecurityAuth } from '../contexts/SecurityAuthContext';
 import type { AppRoute, Language } from '../types/commonly';
@@ -27,22 +28,26 @@ export function Layout({
   children,
 }: LayoutProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const { firebaseUser } = useSecurityAuth();
+  const { firebaseUser, user } = useSecurityAuth();
   const t = getTranslations(language);
 
-  const navItems: Array<{ route: AppRoute; label: string }> = [
+  const primaryNav: Array<{ route: AppRoute; label: string }> = [
     { route: '/', label: t.nav.home },
-    { route: '/security', label: 'Security' },
     { route: '/workspace', label: t.nav.workspace },
     { route: '/forms', label: t.nav.forms },
     { route: '/documents', label: t.nav.documents },
     { route: '/tools', label: t.nav.tools },
-    { route: '/everyday-help', label: t.nav.everydayHelp },
   ];
 
-  const footerLinks: Array<{ route: AppRoute; label: string }> = [
-    { route: '/security', label: 'Security Dashboard' },
-    { route: '/intro', label: 'Intro Video (42s)' },
+  const secondaryNav: Array<{ route: AppRoute; label: string }> = [
+    ...(firebaseUser ? [{ route: '/profile' as AppRoute, label: 'My Profile' }] : []),
+    { route: '/security', label: 'Dashboard' },
+    { route: '/calculators', label: t.nav.calculators },
+    { route: '/everyday-help', label: t.nav.everydayHelp },
+    { route: '/intro', label: 'Intro Video' },
+  ];
+
+  const infoLinks: Array<{ route: AppRoute; label: string }> = [
     { route: '/about', label: t.nav.about },
     { route: '/privacy', label: t.nav.privacy },
     { route: '/terms', label: t.nav.terms },
@@ -64,7 +69,7 @@ export function Layout({
       </a>
 
       <header className="sticky top-0 z-40 border-b-2 border-neutral-950 bg-white/95 backdrop-blur-sm dark:border-[#E11D48]/70 dark:bg-[#090D16]/95">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3 sm:px-6 lg:gap-6">
+        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
           {/* Zone 1: Brand icon + COMMONLY wordmark */}
           <button
             type="button"
@@ -80,12 +85,12 @@ export function Layout({
             </span>
           </button>
 
-          {/* Zone 2: Primary navigation links */}
+          {/* Zone 2: Primary Navigation */}
           <nav
             aria-label="Primary navigation"
-            className="hidden md:flex items-center gap-4 lg:gap-5 text-sm font-semibold"
+            className="hidden md:flex items-center gap-4 lg:gap-6 text-sm font-semibold"
           >
-            {navItems.map((item) => {
+            {primaryNav.map((item) => {
               const active = currentRoute === item.route;
               return (
                 <button
@@ -105,32 +110,27 @@ export function Layout({
             })}
           </nav>
 
-          {/* Zone 3: Quick Search (Ctrl+K), Security Console, Language & Theme controls */}
+          {/* Zone 3: Quick actions + Primary CTA */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => handleNav(firebaseUser ? '/security' : '/auth')}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-neutral-950 px-3 text-xs font-semibold text-white whitespace-nowrap shrink-0 hover:bg-neutral-800 dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200"
-            >
-              <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{firebaseUser ? 'Dashboard' : 'Sign In'}</span>
-            </button>
-
             {onOpenCommandPalette && (
               <button
                 type="button"
                 onClick={onOpenCommandPalette}
                 aria-label={t.controls.commandPalette}
                 title={`${t.controls.commandPalette} (Ctrl+K)`}
-                className="cartoon-pop inline-flex min-h-[40px] min-w-[40px] items-center justify-center gap-2 rounded-xl border border-neutral-200 px-2.5 text-xs font-medium text-neutral-700 whitespace-nowrap shrink-0 transition-colors hover:border-neutral-400 hover:bg-neutral-50 hover:text-neutral-950 dark:border-neutral-800 dark:text-neutral-300 dark:hover:border-neutral-600 dark:hover:bg-neutral-900 dark:hover:text-white"
+                className="cartoon-pop inline-flex min-h-[38px] items-center gap-2 rounded-xl border border-neutral-300 bg-white px-2.5 text-xs font-semibold text-neutral-800 whitespace-nowrap shrink-0 dark:border-neutral-700 dark:bg-[#0F172A] dark:text-neutral-200"
               >
-                <Search className="h-4 w-4" aria-hidden="true" />
+                <Search className="h-3.5 w-3.5" aria-hidden="true" />
+                <kbd className="hidden lg:inline font-mono text-[10px] text-neutral-500 dark:text-neutral-400">
+                  Ctrl+K
+                </kbd>
               </button>
             )}
+
             <button
               type="button"
               onClick={onToggleLanguage}
-              className="cartoon-pop hidden sm:inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border border-neutral-200 px-2.5 text-xs font-medium text-neutral-900 whitespace-nowrap shrink-0 transition-colors hover:border-neutral-400 hover:bg-neutral-50 dark:border-neutral-800 dark:text-neutral-100 dark:hover:border-neutral-600 dark:hover:bg-neutral-900"
+              className="cartoon-pop hidden sm:inline-flex min-h-[38px] min-w-[38px] items-center justify-center rounded-xl border border-neutral-300 bg-white px-2.5 text-xs font-semibold text-neutral-900 whitespace-nowrap shrink-0 dark:border-neutral-700 dark:bg-[#0F172A] dark:text-neutral-100"
               aria-label={`Switch language to ${language === 'en' ? 'Hindi' : 'English'}`}
             >
               {t.controls.switchLanguage}
@@ -139,7 +139,7 @@ export function Layout({
             <button
               type="button"
               onClick={onToggleTheme}
-              className="cartoon-pop flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border border-neutral-200 text-neutral-900 shrink-0 transition-colors hover:border-neutral-400 hover:bg-neutral-50 dark:border-neutral-800 dark:text-neutral-100 dark:hover:border-neutral-600 dark:hover:bg-neutral-900"
+              className="cartoon-pop flex min-h-[38px] min-w-[38px] items-center justify-center rounded-xl border border-neutral-300 bg-white text-neutral-900 shrink-0 dark:border-neutral-700 dark:bg-[#0F172A] dark:text-neutral-100"
               aria-label={theme === 'light' ? t.controls.themeDark : t.controls.themeLight}
               title={theme === 'light' ? t.controls.themeDark : t.controls.themeLight}
             >
@@ -148,26 +148,57 @@ export function Layout({
 
             <button
               type="button"
+              onClick={() =>
+                handleNav(
+                  firebaseUser
+                    ? user?.username
+                      ? '/profile'
+                      : '/profile-setup'
+                    : '/auth'
+                )
+              }
+              className="cartoon-pop inline-flex min-h-[38px] items-center gap-2 rounded-xl border-2 border-neutral-950 bg-neutral-950 px-3 text-xs font-bold text-white whitespace-nowrap shrink-0 hover:bg-[#E11D48] hover:border-[#E11D48] dark:border-white dark:bg-white dark:text-neutral-950 dark:hover:bg-[#E11D48] dark:hover:border-[#E11D48] dark:hover:text-white"
+            >
+              {firebaseUser ? (
+                <>
+                  <UserAvatar
+                    displayName={user?.displayName}
+                    username={user?.username}
+                    email={user?.email}
+                    color={user?.avatarColor}
+                    size="xs"
+                  />
+                  <span className="max-w-[96px] truncate">
+                    {user?.username ? `@${user.username}` : 'Profile'}
+                  </span>
+                </>
+              ) : (
+                <span>Sign In</span>
+              )}
+            </button>
+
+            <button
+              type="button"
               onClick={() => setMobileMenuOpen((prev) => !prev)}
-              className="flex md:hidden min-h-[40px] min-w-[40px] items-center justify-center rounded-xl border border-neutral-200 text-neutral-900 shrink-0 dark:border-neutral-800 dark:text-neutral-100"
+              className="flex md:hidden min-h-[38px] min-w-[38px] items-center justify-center rounded-xl border border-neutral-300 text-neutral-900 shrink-0 dark:border-neutral-700 dark:text-neutral-100"
               aria-expanded={mobileMenuOpen}
               aria-controls="mobile-nav-drawer"
               aria-label={mobileMenuOpen ? t.nav.closeMenu : t.nav.menu}
             >
-              {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+              {mobileMenuOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
             </button>
           </div>
         </div>
 
-        {/* Mobile Menu */}
+        {/* Mobile Menu Drawer */}
         {mobileMenuOpen && (
           <nav
             id="mobile-nav-drawer"
             aria-label="Mobile navigation"
-            className="md:hidden border-t border-neutral-200 bg-white px-4 py-3 dark:border-neutral-800 dark:bg-[#0A0A0A]"
+            className="md:hidden border-t border-neutral-200 bg-white px-4 py-4 dark:border-neutral-800 dark:bg-[#090D16]"
           >
-            <div className="flex flex-col gap-1">
-              {navItems.map((item) => {
+            <div className="space-y-1">
+              {[...primaryNav, ...secondaryNav].map((item) => {
                 const active = currentRoute === item.route;
                 return (
                   <button
@@ -175,16 +206,32 @@ export function Layout({
                     type="button"
                     onClick={() => handleNav(item.route)}
                     aria-current={active ? 'page' : undefined}
-                    className={`flex min-h-[44px] items-center rounded-xl px-3 text-left text-sm font-medium transition-colors ${
+                    className={`flex min-h-[42px] w-full items-center rounded-xl px-3 text-left text-sm font-semibold transition-colors ${
                       active
-                        ? 'bg-neutral-950 text-white dark:bg-white dark:text-neutral-950'
-                        : 'text-neutral-700 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-900'
+                        ? 'bg-[#E11D48] text-white'
+                        : 'text-neutral-700 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-[#0F172A]'
                     }`}
                   >
                     {item.label}
                   </button>
                 );
               })}
+            </div>
+            <div className="mt-3 flex items-center justify-between border-t border-neutral-200 pt-3 dark:border-neutral-800">
+              <button
+                type="button"
+                onClick={onToggleLanguage}
+                className="text-xs font-semibold text-neutral-600 dark:text-neutral-300"
+              >
+                Language: {t.controls.switchLanguage}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleNav('/contact')}
+                className="text-xs font-semibold text-[#1D4ED8] dark:text-[#60A5FA]"
+              >
+                {t.nav.contact}
+              </button>
             </div>
           </nav>
         )}
@@ -196,19 +243,19 @@ export function Layout({
 
       <footer className="border-t-2 border-neutral-950 bg-neutral-50 transition-colors duration-200 dark:border-[#1D4ED8]/70 dark:bg-[#0C1220]">
         <div className="mx-auto max-w-6xl px-4 py-12 sm:px-6">
-          <div className="flex flex-col gap-8 md:flex-row md:items-start md:justify-between">
-            <div className="max-w-sm space-y-2">
+          <div className="grid gap-10 md:grid-cols-12">
+            <div className="space-y-3 md:col-span-5">
               <div className="flex items-center gap-2.5">
                 <BrandMark size={26} />
                 <span className="text-sm font-extrabold tracking-[0.14em] text-neutral-950 dark:text-white">
-                  COMMONLY SECURITY
+                  COMMONLY
                 </span>
               </div>
-              <p className="text-xs font-bold tracking-wider text-[#E11D48] dark:text-[#FB7185]">
-                KNOW YOUR RISKS. FIX THEM BEFORE THEY BECOME INCIDENTS.
+              <p className="text-xs font-extrabold tracking-wider text-[#E11D48] dark:text-[#FB7185]">
+                KNOW YOUR RISKS. FIX PROBLEMS FASTER.
               </p>
-              <p className="text-sm text-neutral-600 dark:text-neutral-300">
-                Unified security intelligence and operations platform built for software companies.
+              <p className="max-w-sm text-sm text-neutral-600 dark:text-neutral-300">
+                Unified platform for software companies and teams to manage risks, documents, forms, and daily operations.
               </p>
               <div className="flex flex-wrap items-center gap-2.5 pt-2">
                 <a
@@ -216,13 +263,14 @@ export function Layout({
                   target="_blank"
                   rel="noopener noreferrer"
                   aria-label="Follow COMMONLY on LinkedIn (opens in a new tab)"
-                  className="cartoon-pop inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-neutral-300 bg-white px-3 text-xs font-semibold text-neutral-950 dark:border-neutral-700 dark:bg-[#0F172A] dark:text-white"
+                  className="cartoon-pop inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-neutral-300 bg-white px-3 text-xs font-semibold text-neutral-950 dark:border-neutral-700 dark:bg-[#0F172A] dark:text-white"
                 >
                   <span>LinkedIn</span>
+                  <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
                 </a>
                 <a
                   href="mailto:connectcommonly@gmail.com"
-                  className="cartoon-pop inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-neutral-300 bg-white px-3 text-xs font-semibold text-neutral-950 dark:border-neutral-700 dark:bg-[#0F172A] dark:text-white"
+                  className="cartoon-pop inline-flex min-h-[38px] items-center gap-2 rounded-xl border border-neutral-300 bg-white px-3 text-xs font-semibold text-neutral-950 dark:border-neutral-700 dark:bg-[#0F172A] dark:text-white"
                 >
                   <Mail className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span>connectcommonly@gmail.com</span>
@@ -230,16 +278,16 @@ export function Layout({
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-8 sm:grid-cols-2 text-sm">
-              <div className="space-y-2">
-                <p className="font-bold text-neutral-950 dark:text-white">Platform & Tools</p>
-                <ul className="space-y-1">
-                  {navItems.slice(1).map((item) => (
+            <div className="grid grid-cols-2 gap-8 sm:grid-cols-3 md:col-span-7 text-sm">
+              <div className="space-y-2.5">
+                <p className="font-bold text-neutral-950 dark:text-white">Workspace</p>
+                <ul className="space-y-1.5">
+                  {primaryNav.slice(1).map((item) => (
                     <li key={item.route}>
                       <button
                         type="button"
                         onClick={() => handleNav(item.route)}
-                        className="min-h-[34px] -mx-2 rounded-lg px-2 py-1 text-left text-neutral-700 hover:text-[#E11D48] dark:text-neutral-300 dark:hover:text-[#FB7185]"
+                        className="text-left text-neutral-700 transition-colors hover:text-[#E11D48] dark:text-neutral-300 dark:hover:text-[#FB7185]"
                       >
                         {item.label}
                       </button>
@@ -247,15 +295,33 @@ export function Layout({
                   ))}
                 </ul>
               </div>
-              <div className="space-y-2">
-                <p className="font-bold text-neutral-950 dark:text-white">Information</p>
-                <ul className="space-y-1">
-                  {footerLinks.map((item) => (
+
+              <div className="space-y-2.5">
+                <p className="font-bold text-neutral-950 dark:text-white">More Tools</p>
+                <ul className="space-y-1.5">
+                  {secondaryNav.map((item) => (
                     <li key={item.route}>
                       <button
                         type="button"
                         onClick={() => handleNav(item.route)}
-                        className="min-h-[34px] -mx-2 rounded-lg px-2 py-1 text-left text-neutral-700 hover:text-[#E11D48] dark:text-neutral-300 dark:hover:text-[#FB7185]"
+                        className="text-left text-neutral-700 transition-colors hover:text-[#E11D48] dark:text-neutral-300 dark:hover:text-[#FB7185]"
+                      >
+                        {item.label}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              <div className="space-y-2.5">
+                <p className="font-bold text-neutral-950 dark:text-white">Information</p>
+                <ul className="space-y-1.5">
+                  {infoLinks.map((item) => (
+                    <li key={item.route}>
+                      <button
+                        type="button"
+                        onClick={() => handleNav(item.route)}
+                        className="text-left text-neutral-700 transition-colors hover:text-[#E11D48] dark:text-neutral-300 dark:hover:text-[#FB7185]"
                       >
                         {item.label}
                       </button>
@@ -266,12 +332,12 @@ export function Layout({
             </div>
           </div>
 
-          <div className="mt-10 border-t border-neutral-200 pt-6 dark:border-neutral-800 space-y-3">
+          <div className="mt-10 space-y-3 border-t border-neutral-200 pt-6 dark:border-neutral-800">
             <p className="text-xs leading-relaxed text-neutral-600 dark:text-neutral-400">
               {t.footer.controlNotice}
             </p>
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-neutral-500 dark:text-neutral-400">
-              <p>COMMONLY Security — Know your risks. Fix them before they become incidents.</p>
+              <p>COMMONLY — Practical tools and unified workflows for companies and teams.</p>
               <p className="font-semibold text-neutral-700 dark:text-neutral-200">Made in India</p>
             </div>
           </div>

@@ -21,7 +21,7 @@ export function IntroVideoPage({ onOpenWebsite }: IntroVideoPageProps) {
 
         <div className="flex shrink-0 items-center gap-2">
           <a
-            href="./commonly-intro-video.mp4"
+            href="./commonly-intro-video.mp4?v=2"
             download="commonly-intro-video-9x16.mp4"
             className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-white px-3.5 text-xs font-semibold text-black transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
           >
@@ -29,7 +29,7 @@ export function IntroVideoPage({ onOpenWebsite }: IntroVideoPageProps) {
             <span>Download MP4</span>
           </a>
           <a
-            href="./commonly-intro-video.html"
+            href="./commonly-intro-video.html?v=2"
             download="commonly-intro-video.html"
             className="hidden min-h-[38px] items-center gap-1.5 rounded-lg border border-neutral-700 bg-black px-3.5 text-xs font-semibold text-white transition-colors hover:border-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white sm:inline-flex"
           >
@@ -48,7 +48,7 @@ export function IntroVideoPage({ onOpenWebsite }: IntroVideoPageProps) {
 
       <main className="relative min-h-0 flex-1 bg-[#050505]">
         <iframe
-          src="./commonly-intro-video.html"
+          src="./commonly-intro-video.html?v=2"
           title="COMMONLY 42-second intro video preview"
           className="h-full w-full border-0 bg-[#050505]"
         />

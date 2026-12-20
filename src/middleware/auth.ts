@@ -9,7 +9,12 @@ export interface AuthContext {
   userId: number;
   uid: string;
   email: string;
+  username: string | null;
   displayName: string;
+  phoneNumber: string;
+  avatarColor: string;
+  profileCompleted: boolean;
+  signInProvider: string;
   activeOrgId: number | null;
 }
 
@@ -27,25 +32,41 @@ export interface AuthRequest extends Request {
 
 export async function syncAuthenticatedUser(decoded: DecodedIdToken): Promise<AuthContext> {
   const email = (decoded.email ?? '').toLowerCase();
+  const phoneNumber =
+    typeof decoded.phone_number === 'string' ? decoded.phone_number.trim().slice(0, 32) : '';
+  const signInProvider =
+    typeof decoded.firebase?.sign_in_provider === 'string'
+      ? decoded.firebase.sign_in_provider
+      : 'password';
+  const fallbackName =
+    email.split('@')[0] || (phoneNumber ? `User ${phoneNumber.slice(-4)}` : 'Guest');
   const displayName =
     typeof decoded.name === 'string' && decoded.name.trim()
       ? decoded.name.trim().slice(0, 120)
-      : email.split('@')[0] || 'User';
+      : fallbackName;
 
   try {
+    const updateSet: {
+      updatedAt: Date;
+      email?: string;
+      phoneNumber?: string;
+    } = {
+      updatedAt: new Date(),
+    };
+    if (email) updateSet.email = email;
+    if (phoneNumber) updateSet.phoneNumber = phoneNumber;
+
     const [upserted] = await db
       .insert(users)
       .values({
         uid: decoded.uid,
         email,
+        phoneNumber,
         displayName,
       })
       .onConflictDoUpdate({
         target: users.uid,
-        set: {
-          email,
-          updatedAt: new Date(),
-        },
+        set: updateSet,
       })
       .returning();
 
@@ -70,7 +91,12 @@ export async function syncAuthenticatedUser(decoded: DecodedIdToken): Promise<Au
       userId: upserted.id,
       uid: upserted.uid,
       email: upserted.email,
+      username: upserted.username ?? null,
       displayName: upserted.displayName || displayName,
+      phoneNumber: upserted.phoneNumber || phoneNumber,
+      avatarColor: upserted.avatarColor || '#E11D48',
+      profileCompleted: Boolean(upserted.profileCompleted),
+      signInProvider,
       activeOrgId: upserted.activeOrgId ?? null,
     };
   } catch (error) {
@@ -96,14 +122,22 @@ export const requireAuth = async (
     return;
   }
 
+  let decoded: DecodedIdToken;
   try {
-    const decoded = await adminAuth.verifyIdToken(token);
+    decoded = await adminAuth.verifyIdToken(token);
+  } catch (error) {
+    console.error('Error verifying Firebase ID token:', error);
+    res.status(401).json({ error: 'Unauthorized: Invalid or expired session. Please sign in again.' });
+    return;
+  }
+
+  try {
     req.user = decoded;
     req.authContext = await syncAuthenticatedUser(decoded);
     next();
   } catch (error) {
-    console.error('Error verifying Firebase ID token:', error);
-    res.status(401).json({ error: 'Unauthorized: Invalid or expired session' });
+    console.error('Error syncing authenticated user profile:', error);
+    res.status(500).json({ error: 'Signed in, but could not load your workspace profile right now. Please retry.' });
   }
 };
 

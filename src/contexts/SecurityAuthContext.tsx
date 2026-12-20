@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -11,16 +12,39 @@ import {
   onAuthStateChanged,
   signInWithEmailAndPassword,
   updateProfile,
+  type ConfirmationResult,
+  type RecaptchaVerifier,
   type User,
 } from 'firebase/auth';
-import { auth, authFetch, logOut, signInWithGoogle } from '../lib/firebase';
+import {
+  auth,
+  authFetch,
+  completeMagicLinkSignIn,
+  getFriendlyAuthError,
+  logOut,
+  resetPassword,
+  sendMagicLink,
+  sendPhoneOtp,
+  signInAsGuest,
+  signInWithApple,
+  signInWithGithub,
+  signInWithGoogle,
+  signInWithMicrosoft,
+} from '../lib/firebase';
 
 export interface SecurityUserProfile {
   id: number;
   uid: string;
   email: string;
+  username: string | null;
   displayName: string;
   jobTitle: string;
+  bio: string;
+  phoneNumber: string;
+  avatarColor: string;
+  profileCompleted: boolean;
+  signInProvider: string;
+  createdAt: string | null;
   activeOrgId: number | null;
 }
 
@@ -46,6 +70,21 @@ export interface SecurityCapabilities {
   };
 }
 
+export interface ProfileUpdatePayload {
+  username?: string;
+  displayName?: string;
+  jobTitle?: string;
+  bio?: string;
+  avatarColor?: string;
+}
+
+export interface UsernameCheckResult {
+  valid: boolean;
+  available: boolean;
+  normalized: string;
+  reason?: string;
+}
+
 interface SecurityAuthContextValue {
   firebaseUser: User | null;
   authLoading: boolean;
@@ -57,8 +96,18 @@ interface SecurityAuthContextValue {
   authError: string | null;
   refreshProfile: () => Promise<void>;
   signInGoogle: () => Promise<void>;
+  signInGithub: () => Promise<void>;
+  signInMicrosoft: () => Promise<void>;
+  signInApple: () => Promise<void>;
+  signInGuest: () => Promise<void>;
   signInEmail: (email: string, password: string) => Promise<void>;
   signUpEmail: (email: string, password: string, displayName: string) => Promise<void>;
+  sendEmailMagicLink: (email: string) => Promise<void>;
+  finishEmailMagicLink: (email: string) => Promise<void>;
+  startPhoneSignIn: (phoneNumber: string, verifier: RecaptchaVerifier) => Promise<ConfirmationResult>;
+  sendResetEmail: (email: string) => Promise<void>;
+  updateUserProfile: (payload: ProfileUpdatePayload) => Promise<SecurityUserProfile>;
+  checkUsernameAvailability: (username: string) => Promise<UsernameCheckResult>;
   signOutUser: () => Promise<void>;
   switchOrganisation: (orgId: number) => Promise<void>;
   apiFetch: (path: string, init?: RequestInit) => Promise<Response>;
@@ -75,6 +124,7 @@ export function SecurityAuthProvider({ children }: { children: ReactNode }) {
   const [activeOrg, setActiveOrg] = useState<SecurityOrgSummary | null>(null);
   const [capabilities, setCapabilities] = useState<SecurityCapabilities | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
+  const skipNextAuthSyncRef = useRef(false);
 
   const loadProfile = useCallback(async (fbUser: User | null) => {
     if (!fbUser) {
@@ -109,6 +159,10 @@ export function SecurityAuthProvider({ children }: { children: ReactNode }) {
     const unsub = onAuthStateChanged(auth, (fbUser) => {
       setFirebaseUser(fbUser);
       setAuthLoading(false);
+      if (skipNextAuthSyncRef.current && fbUser) {
+        skipNextAuthSyncRef.current = false;
+        return;
+      }
       void loadProfile(fbUser);
     });
     return () => unsub();
@@ -118,30 +172,98 @@ export function SecurityAuthProvider({ children }: { children: ReactNode }) {
     await loadProfile(auth.currentUser);
   }, [loadProfile]);
 
-  const signInGoogle = async () => {
+  const runAuthAction = async (action: () => Promise<unknown>) => {
     setAuthError(null);
-    await signInWithGoogle();
+    try {
+      await action();
+    } catch (err) {
+      const friendly = getFriendlyAuthError(err);
+      setAuthError(friendly.message);
+      throw err;
+    }
   };
 
-  const signInEmail = async (email: string, password: string) => {
-    setAuthError(null);
-    await signInWithEmailAndPassword(auth, email.trim(), password);
-  };
+  const signInGoogle = () => runAuthAction(signInWithGoogle);
+  const signInGithub = () => runAuthAction(signInWithGithub);
+  const signInMicrosoft = () => runAuthAction(signInWithMicrosoft);
+  const signInApple = () => runAuthAction(signInWithApple);
+  const signInGuest = () => runAuthAction(signInAsGuest);
+
+  const signInEmail = (email: string, password: string) =>
+    runAuthAction(() => signInWithEmailAndPassword(auth, email.trim(), password));
 
   const signUpEmail = async (email: string, password: string, displayName: string) => {
     setAuthError(null);
-    const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
-    if (displayName.trim()) {
-      await updateProfile(cred.user, { displayName: displayName.trim() });
+    skipNextAuthSyncRef.current = true;
+    try {
+      const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+      if (displayName.trim()) {
+        await updateProfile(cred.user, { displayName: displayName.trim() });
+        await cred.user.getIdToken(true);
+      }
+      await loadProfile(cred.user);
+    } catch (err) {
+      skipNextAuthSyncRef.current = false;
+      const friendly = getFriendlyAuthError(err);
+      setAuthError(friendly.message);
+      throw err;
     }
-    await loadProfile(cred.user);
   };
+
+  const sendEmailMagicLink = (email: string) => runAuthAction(() => sendMagicLink(email));
+  const finishEmailMagicLink = (email: string) =>
+    runAuthAction(() => completeMagicLinkSignIn(email));
+
+  const startPhoneSignIn = async (phoneNumber: string, verifier: RecaptchaVerifier) => {
+    setAuthError(null);
+    try {
+      return await sendPhoneOtp(phoneNumber, verifier);
+    } catch (err) {
+      const friendly = getFriendlyAuthError(err);
+      setAuthError(friendly.message);
+      throw err;
+    }
+  };
+
+  const sendResetEmail = (email: string) => runAuthAction(() => resetPassword(email));
+
+  const checkUsernameAvailability = useCallback(async (username: string): Promise<UsernameCheckResult> => {
+    const res = await authFetch(
+      `/api/security/username-check?username=${encodeURIComponent(username)}`
+    );
+    if (!res.ok) {
+      return {
+        valid: false,
+        available: false,
+        normalized: username.trim().replace(/^@+/, '').toLowerCase(),
+        reason: 'Could not verify username right now.',
+      };
+    }
+    return res.json();
+  }, []);
+
+  const updateUserProfile = useCallback(async (payload: ProfileUpdatePayload): Promise<SecurityUserProfile> => {
+    const res = await authFetch('/api/security/me', {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || 'Could not save profile.');
+    }
+    if (payload.displayName && auth.currentUser) {
+      await updateProfile(auth.currentUser, { displayName: payload.displayName.trim() }).catch(() => {});
+    }
+    setUser(data.user);
+    return data.user as SecurityUserProfile;
+  }, []);
 
   const signOutUser = async () => {
     await logOut();
     setUser(null);
     setOrganisations([]);
     setActiveOrg(null);
+    setAuthError(null);
   };
 
   const switchOrganisation = async (orgId: number) => {
@@ -176,8 +298,18 @@ export function SecurityAuthProvider({ children }: { children: ReactNode }) {
         authError,
         refreshProfile,
         signInGoogle,
+        signInGithub,
+        signInMicrosoft,
+        signInApple,
+        signInGuest,
         signInEmail,
         signUpEmail,
+        sendEmailMagicLink,
+        finishEmailMagicLink,
+        startPhoneSignIn,
+        sendResetEmail,
+        updateUserProfile,
+        checkUsernameAvailability,
         signOutUser,
         switchOrganisation,
         apiFetch,

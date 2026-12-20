@@ -404,7 +404,7 @@ export function FormAutoFillAssistant() {
                 value={profile[key]}
                 onChange={(e) => updateProfileField(key, e.target.value)}
                 placeholder={placeholder}
-                className="min-h-[42px] w-full rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2 text-sm text-neutral-950 placeholder:text-neutral-400 focus:border-neutral-950 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#0B0B0B] dark:text-white dark:placeholder:text-neutral-500 dark:focus:border-white"
+                className="min-h-[42px] w-full rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2 text-sm text-neutral-950 placeholder:text-neutral-400 focus:border-neutral-950 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#0B0B0B] dark:text-white dark:focus:bg-[#0B0B0B] dark:placeholder:text-neutral-500 dark:focus:border-white"
               />
             </label>
           ))}
@@ -420,7 +420,7 @@ export function FormAutoFillAssistant() {
               value={profile.address}
               onChange={(e) => updateProfileField('address', e.target.value)}
               placeholder="House/Office no., street, area, PIN code"
-              className="min-h-[42px] w-full rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2 text-sm text-neutral-950 placeholder:text-neutral-400 focus:border-neutral-950 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#0B0B0B] dark:text-white dark:placeholder:text-neutral-500 dark:focus:border-white"
+              className="min-h-[42px] w-full rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2 text-sm text-neutral-950 placeholder:text-neutral-400 focus:border-neutral-950 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#0B0B0B] dark:text-white dark:focus:bg-[#0B0B0B] dark:placeholder:text-neutral-500 dark:focus:border-white"
             />
           </label>
           <label className="block space-y-1.5">
@@ -432,7 +432,7 @@ export function FormAutoFillAssistant() {
               value={profile.educationOrBackground}
               onChange={(e) => updateProfileField('educationOrBackground', e.target.value)}
               placeholder="e.g. React, TypeScript, Node.js — 2 years building web tools"
-              className="min-h-[42px] w-full rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2 text-sm text-neutral-950 placeholder:text-neutral-400 focus:border-neutral-950 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#0B0B0B] dark:text-white dark:placeholder:text-neutral-500 dark:focus:border-white"
+              className="min-h-[42px] w-full rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2 text-sm text-neutral-950 placeholder:text-neutral-400 focus:border-neutral-950 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#0B0B0B] dark:text-white dark:focus:bg-[#0B0B0B] dark:placeholder:text-neutral-500 dark:focus:border-white"
             />
           </label>
         </div>
@@ -499,7 +499,7 @@ export function FormAutoFillAssistant() {
               value={fieldsText}
               onChange={(e) => setFieldsText(e.target.value)}
               placeholder={'Full Name\nEmail Address\nPhone Number\nReason for Applying'}
-              className="w-full rounded-xl border border-neutral-200 bg-neutral-50 p-3 font-mono text-xs leading-relaxed text-neutral-950 placeholder:text-neutral-400 focus:border-neutral-950 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#0B0B0B] dark:text-white dark:focus:border-white"
+              className="w-full rounded-xl border border-neutral-200 bg-neutral-50 p-3 font-mono text-xs leading-relaxed text-neutral-950 placeholder:text-neutral-400 focus:border-neutral-950 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#0B0B0B] dark:text-white dark:focus:bg-[#0B0B0B] dark:focus:border-white"
             />
           </label>
           <div className="flex flex-col justify-between gap-4 lg:col-span-2">
@@ -512,7 +512,7 @@ export function FormAutoFillAssistant() {
                 value={goalNote}
                 onChange={(e) => setGoalNote(e.target.value)}
                 placeholder="e.g. Applying for a summer software internship or registering as an IT vendor."
-                className="w-full rounded-xl border border-neutral-200 bg-neutral-50 p-3 text-sm leading-relaxed text-neutral-950 placeholder:text-neutral-400 focus:border-neutral-950 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#0B0B0B] dark:text-white dark:focus:border-white"
+                className="w-full rounded-xl border border-neutral-200 bg-neutral-50 p-3 text-sm leading-relaxed text-neutral-950 placeholder:text-neutral-400 focus:border-neutral-950 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#0B0B0B] dark:text-white dark:focus:bg-[#0B0B0B] dark:focus:border-white"
               />
             </label>
 
@@ -619,7 +619,7 @@ export function FormAutoFillAssistant() {
                             rows={3}
                             value={item.value}
                             onChange={(e) => updateResultValue(idx, e.target.value)}
-                            className="w-full rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2 text-sm text-neutral-950 focus:border-neutral-950 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#0B0B0B] dark:text-white dark:focus:border-white"
+                            className="w-full rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2 text-sm text-neutral-950 focus:border-neutral-950 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#0B0B0B] dark:text-white dark:focus:bg-[#0B0B0B] dark:focus:border-white"
                           />
                         ) : (
                           <input
@@ -627,7 +627,7 @@ export function FormAutoFillAssistant() {
                             value={item.value}
                             onChange={(e) => updateResultValue(idx, e.target.value)}
                             placeholder="Enter value..."
-                            className="min-h-[40px] w-full rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2 text-sm text-neutral-950 focus:border-neutral-950 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#0B0B0B] dark:text-white dark:focus:border-white"
+                            className="min-h-[40px] w-full rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2 text-sm text-neutral-950 focus:border-neutral-950 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#0B0B0B] dark:text-white dark:focus:bg-[#0B0B0B] dark:focus:border-white"
                           />
                         )}
                         <p className="text-xs text-neutral-500 dark:text-neutral-400">{item.reason}</p>

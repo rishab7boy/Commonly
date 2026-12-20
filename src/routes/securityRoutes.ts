@@ -153,6 +153,54 @@ export function createSecurityApiRouter(): Router {
   const router = Router();
   router.use(express.json({ limit: '2mb' }));
 
+  // Username validation & availability check (authenticated, no PII returned)
+  const USERNAME_REGEX = /^[a-z0-9_]{3,24}$/;
+  const RESERVED_USERNAMES = new Set([
+    'admin', 'root', 'system', 'support', 'commonly', 'api', 'auth', 'profile',
+    'settings', 'security', 'onboarding', 'help', 'about', 'terms', 'privacy',
+    'contact', 'null', 'undefined', 'me', 'you', 'mod', 'moderator', 'staff',
+  ]);
+  const ALLOWED_AVATAR_COLORS = new Set([
+    '#E11D48', '#1D4ED8', '#0F172A', '#059669', '#D97706', '#7C3AED', '#0891B2', '#BE123C',
+  ]);
+  const normalizeUsername = (raw: unknown): string =>
+    typeof raw === 'string' ? raw.trim().replace(/^@+/, '').toLowerCase() : '';
+  const validateUsername = (normalized: string): { valid: boolean; reason?: string } => {
+    if (!normalized) return { valid: false, reason: 'Username is required.' };
+    if (normalized.length < 3) return { valid: false, reason: 'Use at least 3 characters.' };
+    if (normalized.length > 24) return { valid: false, reason: 'Keep it under 25 characters.' };
+    if (!USERNAME_REGEX.test(normalized)) {
+      return { valid: false, reason: 'Use only lowercase letters, numbers, and underscores (_).' };
+    }
+    if (RESERVED_USERNAMES.has(normalized)) {
+      return { valid: false, reason: 'That username is reserved. Try another one.' };
+    }
+    return { valid: true };
+  };
+
+  router.get('/username-check', requireAuth, async (req: AuthRequest, res) => {
+    const normalized = normalizeUsername(req.query.username);
+    const check = validateUsername(normalized);
+    if (!check.valid) {
+      res.json({ valid: false, available: false, normalized, reason: check.reason });
+      return;
+    }
+
+    const [existing] = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(eq(users.username, normalized))
+      .limit(1);
+
+    const available = !existing || existing.id === req.authContext!.userId;
+    res.json({
+      valid: true,
+      available,
+      normalized,
+      reason: available ? undefined : 'That username is already taken.',
+    });
+  });
+
   // Auth / Current user profile + workspace memberships
   router.get('/me', requireAuth, async (req: AuthRequest, res) => {
     const authCtx = req.authContext!;
@@ -177,9 +225,16 @@ export function createSecurityApiRouter(): Router {
       user: {
         id: authCtx.userId,
         uid: authCtx.uid,
-        email: authCtx.email,
+        email: userRow?.email ?? authCtx.email,
+        username: userRow?.username ?? null,
         displayName: userRow?.displayName || authCtx.displayName,
         jobTitle: userRow?.jobTitle || 'Engineer',
+        bio: userRow?.bio ?? '',
+        phoneNumber: userRow?.phoneNumber || authCtx.phoneNumber || '',
+        avatarColor: userRow?.avatarColor || '#E11D48',
+        profileCompleted: Boolean(userRow?.profileCompleted && userRow?.username),
+        signInProvider: authCtx.signInProvider,
+        createdAt: userRow?.createdAt ?? null,
         activeOrgId: activeOrg?.orgId ?? null,
       },
       organisations: memberships,
@@ -191,22 +246,110 @@ export function createSecurityApiRouter(): Router {
     });
   });
 
-  // Update own profile
+  // Update own profile (including unique username)
   router.patch('/me', requireAuth, async (req: AuthRequest, res) => {
-    const displayName = sanitizePlainText(req.body?.displayName, 120);
-    const jobTitle = sanitizePlainText(req.body?.jobTitle, 80);
+    const userId = req.authContext!.userId;
+    const [current] = await db
+      .select()
+      .from(users)
+      .where(eq(users.id, userId))
+      .limit(1);
 
-    const [updated] = await db
-      .update(users)
-      .set({
-        ...(displayName ? { displayName } : {}),
-        ...(jobTitle ? { jobTitle } : {}),
-        updatedAt: new Date(),
-      })
-      .where(eq(users.id, req.authContext!.userId))
-      .returning();
+    const updates: Partial<typeof users.$inferInsert> = {
+      updatedAt: new Date(),
+    };
 
-    res.json({ user: updated });
+    if (req.body?.displayName !== undefined) {
+      const displayName = sanitizePlainText(req.body.displayName, 120);
+      if (!displayName) {
+        res.status(400).json({ error: 'Display name cannot be empty.' });
+        return;
+      }
+      updates.displayName = displayName;
+    }
+
+    if (req.body?.jobTitle !== undefined) {
+      updates.jobTitle = sanitizePlainText(req.body.jobTitle, 80) || 'Member';
+    }
+
+    if (req.body?.bio !== undefined) {
+      updates.bio = sanitizePlainText(req.body.bio, 280);
+    }
+
+    if (req.body?.avatarColor !== undefined) {
+      const color = typeof req.body.avatarColor === 'string' ? req.body.avatarColor.trim().toUpperCase() : '';
+      if (!ALLOWED_AVATAR_COLORS.has(color)) {
+        res.status(400).json({ error: 'Please select a valid avatar color.' });
+        return;
+      }
+      updates.avatarColor = color;
+    }
+
+    let finalUsername = current?.username ?? null;
+    if (req.body?.username !== undefined) {
+      const normalized = normalizeUsername(req.body.username);
+      const check = validateUsername(normalized);
+      if (!check.valid) {
+        res.status(400).json({ error: check.reason || 'Invalid username.' });
+        return;
+      }
+
+      const [existing] = await db
+        .select({ id: users.id })
+        .from(users)
+        .where(eq(users.username, normalized))
+        .limit(1);
+      if (existing && existing.id !== userId) {
+        res.status(409).json({ error: 'That username is already taken. Try another one.' });
+        return;
+      }
+
+      updates.username = normalized;
+      finalUsername = normalized;
+    }
+
+    const finalDisplayName = updates.displayName ?? current?.displayName ?? '';
+    if (finalUsername && finalDisplayName) {
+      updates.profileCompleted = true;
+    }
+
+    try {
+      const [updated] = await db
+        .update(users)
+        .set(updates)
+        .where(eq(users.id, userId))
+        .returning();
+
+      res.json({
+        user: {
+          id: updated.id,
+          uid: updated.uid,
+          email: updated.email,
+          username: updated.username ?? null,
+          displayName: updated.displayName,
+          jobTitle: updated.jobTitle,
+          bio: updated.bio,
+          phoneNumber: updated.phoneNumber,
+          avatarColor: updated.avatarColor,
+          profileCompleted: Boolean(updated.profileCompleted && updated.username),
+          signInProvider: req.authContext!.signInProvider,
+          createdAt: updated.createdAt,
+          activeOrgId: updated.activeOrgId ?? null,
+        },
+      });
+    } catch (err: unknown) {
+      const pgCode =
+        err && typeof err === 'object'
+          ? (err as { code?: string; cause?: { code?: string } }).code ??
+            (err as { cause?: { code?: string } }).cause?.code
+          : undefined;
+      if (pgCode === '23505') {
+        res.status(409).json({ error: 'That username is already taken. Try another one.' });
+        return;
+      }
+      console.error('Failed to update user profile:', err);
+      res.status(500).json({ error: 'Could not save profile right now. Please try again.' });
+    }
   });
 
   // Create company workspace during onboarding (or additional workspace)

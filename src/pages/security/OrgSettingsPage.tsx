@@ -11,8 +11,10 @@ export function OrgSettingsPage({
   const [orgName, setOrgName] = useState('');
   const [industry, setIndustry] = useState('');
   const [sizeBand, setSizeBand] = useState('11-50');
+  const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [jobTitle, setJobTitle] = useState('');
+  const [bio, setBio] = useState('');
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -22,8 +24,10 @@ export function OrgSettingsPage({
       setSizeBand(activeOrg.sizeBand);
     }
     if (user) {
+      setUsername(user.username || '');
       setDisplayName(user.displayName);
       setJobTitle(user.jobTitle);
+      setBio(user.bio || '');
     }
   }, [activeOrg, user]);
 
@@ -50,11 +54,16 @@ export function OrgSettingsPage({
     e.preventDefault();
     setSaving(true);
     try {
+      const payload: Record<string, string> = { displayName, jobTitle, bio };
+      if (username.trim()) {
+        payload.username = username.trim().replace(/^@+/, '').toLowerCase();
+      }
       const res = await apiFetch('/api/security/me', {
         method: 'PATCH',
-        body: JSON.stringify({ displayName, jobTitle }),
+        body: JSON.stringify(payload),
       });
-      if (!res.ok) throw new Error('Could not update profile.');
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || 'Could not update profile.');
       await refreshProfile();
       onToast('Profile updated.', 'success');
     } catch (err) {
@@ -152,12 +161,34 @@ export function OrgSettingsPage({
           </h2>
           <div>
             <label className="block text-xs font-semibold text-neutral-700 dark:text-neutral-300">
-              Work Email
+              Username
+            </label>
+            <div className="relative mt-1">
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 font-mono text-sm font-bold text-neutral-400"
+              >
+                @
+              </span>
+              <input
+                type="text"
+                value={username}
+                onChange={(e) =>
+                  setUsername(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ''))
+                }
+                placeholder="your_username"
+                className="w-full rounded-xl border border-neutral-300 bg-white py-2 pr-3.5 pl-7 font-mono text-sm text-neutral-950 focus:border-[#1D4ED8] focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-white dark:focus:border-[#60A5FA]"
+              />
+            </div>
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-neutral-700 dark:text-neutral-300">
+              Email
             </label>
             <input
-              type="email"
+              type="text"
               disabled
-              value={user?.email || ''}
+              value={user?.email || user?.phoneNumber || 'Guest account'}
               className="mt-1 w-full rounded-xl border border-neutral-200 bg-neutral-50 px-3.5 py-2 text-sm text-neutral-500 dark:border-neutral-800 dark:bg-neutral-900"
             />
           </div>
@@ -170,7 +201,7 @@ export function OrgSettingsPage({
               required
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
-              className="mt-1 w-full rounded-xl border border-neutral-300 bg-white px-3.5 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-950 dark:text-white"
+              className="mt-1 w-full rounded-xl border border-neutral-300 bg-white px-3.5 py-2 text-sm text-neutral-950 focus:border-[#1D4ED8] focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-white dark:focus:border-[#60A5FA]"
             />
           </div>
           <div>
@@ -181,7 +212,20 @@ export function OrgSettingsPage({
               type="text"
               value={jobTitle}
               onChange={(e) => setJobTitle(e.target.value)}
-              className="mt-1 w-full rounded-xl border border-neutral-300 bg-white px-3.5 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-950 dark:text-white"
+              className="mt-1 w-full rounded-xl border border-neutral-300 bg-white px-3.5 py-2 text-sm text-neutral-950 focus:border-[#1D4ED8] focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-white dark:focus:border-[#60A5FA]"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-neutral-700 dark:text-neutral-300">
+              Bio
+            </label>
+            <textarea
+              rows={2}
+              maxLength={280}
+              value={bio}
+              onChange={(e) => setBio(e.target.value)}
+              placeholder="A short line about what you work on"
+              className="mt-1 w-full rounded-xl border border-neutral-300 bg-white px-3.5 py-2 text-sm text-neutral-950 focus:border-[#1D4ED8] focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-white dark:focus:border-[#60A5FA]"
             />
           </div>
           <button

@@ -110,7 +110,7 @@ export function AiAssistantPage({
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-bold tracking-tight text-neutral-950 dark:text-white">
-          AI Security Assistant
+          Commonly AI Assistant
         </h1>
         <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
           Grounded strictly on redacted scanner findings in your workspace. Never fabricates CVEs or marks fixes verified without a rescan.
@@ -119,7 +119,7 @@ export function AiAssistantPage({
 
       {capabilities && !capabilities.aiConfigured && (
         <div className="rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-200">
-          <strong>AI provider not configured:</strong> Set <code className="font-mono">GEMINI_API_KEY</code> in your server environment secrets to enable live AI Security Assistant analysis.
+          <strong>AI provider not configured:</strong> Set <code className="font-mono">GEMINI_API_KEY</code> in your server environment secrets to enable live Commonly AI Assistant analysis.
         </div>
       )}
 
@@ -168,7 +168,7 @@ export function AiAssistantPage({
               className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl bg-neutral-950 px-4 text-xs font-semibold text-white hover:bg-neutral-800 disabled:opacity-50 dark:bg-white dark:text-neutral-950"
             >
               {asking ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-              <span>{asking ? 'Analysing Finding...' : 'Ask Security Assistant'}</span>
+              <span>{asking ? 'Analysing Finding...' : 'Ask Commonly AI'}</span>
             </button>
           </form>
 

@@ -260,7 +260,7 @@ export function RepositoryDetailPage({
           </h2>
           <p className="text-xs text-neutral-500 dark:text-neutral-400">
             Run <code className="font-mono">trivy fs --format json .</code> or{' '}
-            <code className="font-mono">osv-scanner --format json -r .</code> in CI and upload the JSON reports here to normalize findings directly into Commonly Security (marked as verified Real data).
+            <code className="font-mono">osv-scanner --format json -r .</code> in CI and upload the JSON reports here to normalize findings directly into Commonly (marked as verified Real data).
           </p>
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-neutral-300 p-3 text-xs font-semibold hover:bg-neutral-50 dark:border-neutral-700 dark:hover:bg-neutral-900">

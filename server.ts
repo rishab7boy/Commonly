@@ -666,7 +666,7 @@ async function createServer() {
 
   // Mount GitHub webhook router BEFORE express.json so raw body HMAC-SHA256 verification works cleanly
   app.use('/api/integrations/github', createGitHubWebhookRouter());
-  // Mount Commonly Security API router
+  // Mount Commonly API router
   app.use('/api/security', createSecurityApiRouter());
 
   app.use(express.json({ limit: '64kb' }));
@@ -718,10 +718,10 @@ Return up to 2 short, practical follow-up questions only if helpful to pre-fill 
 
       const interaction = await withTimeout(
         ai.interactions.create({
-        model: 'gemini-4-hydrogen',
+        model: 'gemini-3.5-flash-lite',
         input: query,
         system_instruction: systemInstruction,
-        generation_config: { thinking_level: 'low' },
+        generation_config: { thinking_level: 'minimal' },
         store: false,
         response_format: {
           type: 'text',
@@ -856,7 +856,7 @@ Return up to 2 short, practical follow-up questions only if helpful to pre-fill 
     try {
       const interaction = await withTimeout(
         ai.interactions.create({
-        model: 'gemini-4-hydrogen',
+        model: 'gemini-helium',
         input: JSON.stringify(fields),
         system_instruction:
           'You explain PDF AcroForm field names in plain, simple everyday English so anyone can fill them accurately. Never ask for passwords, OTPs, PINs, or payment card numbers; if a field looks sensitive, warn the user to leave it blank or verify on the official portal. Return one entry per field name.',
@@ -935,7 +935,7 @@ Return up to 2 short, practical follow-up questions only if helpful to pre-fill 
     try {
       const interaction = await withTimeout(
         ai.interactions.create({
-        model: 'gemini-4-hydrogen',
+        model: 'gemini-helium',
         input: text,
         system_instruction:
           'Explain the pasted utility bill, invoice, fee notice, or official notice in clear, plain everyday language. Extract key charges/line items, important dates or action steps, and things to double-check. Keep tone calm and practical. Do not give legal or financial advice; include a short guidance-only disclaimer.',
@@ -1461,6 +1461,177 @@ Return up to 2 short, practical follow-up questions only if helpful to pre-fill 
     }
 
     res.status(400).json({ error: 'Unsupported draft task.' });
+  });
+
+  // Site-wide Commonly AI Assistant (stateless multi-turn Interactions API + allowlisted route suggestions)
+  const ASSISTANT_ALLOWED_ROUTES = new Set([
+    '/',
+    '/security',
+    '/security/repositories',
+    '/security/findings',
+    '/security/assistant',
+    '/security/scans',
+    '/security/reports',
+    '/security/team',
+    '/security/integrations',
+    '/workspace',
+    '/forms',
+    '/documents',
+    '/tools',
+    '/calculators',
+    '/everyday-help',
+    '/intro',
+    '/auth',
+  ]);
+
+  app.post('/api/assistant/chat', async (req, res) => {
+    const rawMessages = req.body?.messages;
+    if (!Array.isArray(rawMessages) || rawMessages.length === 0) {
+      res.status(400).json({ error: 'Please enter a message for Commonly AI.' });
+      return;
+    }
+
+    const messages = rawMessages
+      .slice(-12)
+      .map((m: unknown) => {
+        if (!m || typeof m !== 'object') return null;
+        const rec = m as { role?: unknown; text?: unknown };
+        const role = rec.role === 'assistant' ? 'assistant' : 'user';
+        const text = sanitizeText(rec.text, 1200);
+        return text ? { role, text } : null;
+      })
+      .filter((m): m is { role: 'user' | 'assistant'; text: string } => m !== null);
+
+    if (messages.length === 0 || messages[messages.length - 1].role !== 'user') {
+      res.status(400).json({ error: 'The latest message must be from the user.' });
+      return;
+    }
+
+    const currentRoute = sanitizeText(req.body?.currentRoute, 80) || '/';
+
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(503).json({
+        error: 'Commonly AI Assistant is unavailable because GEMINI_API_KEY is not configured on the server.',
+      });
+      return;
+    }
+
+    const systemInstruction = `You are Commonly AI, the helpful, practical built-in assistant for COMMONLY (always identify yourself simply as "Commonly AI" for "COMMONLY").
+Your job is to help visitors, teams, and engineers:
+- Pick the right built-in tool inside COMMONLY and guide them step by step.
+- Answer everyday questions about PRDs, invoices, proposals, meeting notes, NDAs, SOPs, form auto-fill, PDF tools, calculators, or repository risk tracking (Trivy + OSV).
+- Help troubleshoot sign-in issues clearly (e.g., for Firebase auth/unauthorized-domain, tell them to add their preview hostname to Firebase Authentication -> Settings -> Authorized domains; for blocked popups, suggest Email/Password sign-in).
+- Keep answers concise, warm, plain-language, and practical (usually 2-6 sentences or short bullet points). No markdown asterisks or giant essays.
+- NEVER ask users to paste passwords, API keys, OTPs, or private keys.
+- Only include suggestedActions using these exact routes: "/", "/security", "/security/repositories", "/security/findings", "/security/assistant", "/security/scans", "/security/reports", "/workspace", "/forms", "/documents", "/tools", "/calculators", "/everyday-help", "/intro", "/auth". Return 0-2 relevant actions with exact matching route (and optional tab):
+  * Client invoices, proposals/SOW, PRDs, meeting notes, NDAs, SOPs, bug reports, release checklists, HR docs, support replies, vendor matrix -> route "/workspace" (tabs: invoice, proposal, prd, meeting, nda, sop, bug, release, hr, support, vendor)
+  * Form auto-fill, blank fillable PDF, scholarship letter -> route "/forms" (tabs: assistant, upload, scholarship)
+  * Resumes, cover letters, formal application letters -> route "/documents" (tabs: resume, cover, application)
+  * Image to PDF, merge/compress PDF, image resize -> route "/tools" (tabs: img-to-pdf, merge, compress, resize)
+  * Target CGPA, SGPA, percentage, attendance, study planner -> route "/calculators" (tabs: target, sgpa, cgpa, percentage, attendance, study)
+  * Complaint/refund/warranty letters, bill explainer -> route "/everyday-help"
+  * Risk dashboard, repos, Trivy/OSV scans, findings, reports -> route "/security" (or "/security/repositories", "/security/findings", "/security/scans", "/security/reports", "/security/assistant")
+  * Intro video (42s MP4) -> route "/intro"
+  * Sign in / create account -> route "/auth"
+
+The user is currently viewing route: ${currentRoute}.`;
+
+    const transcript = messages
+      .slice(-8)
+      .map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.text}`)
+      .join('\n');
+
+    const responseSchema = {
+      type: 'text' as const,
+      mime_type: 'application/json' as const,
+      schema: {
+        type: 'object',
+        properties: {
+          reply: { type: 'string' },
+          suggestedActions: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                label: { type: 'string' },
+                route: { type: 'string' },
+                tab: { type: 'string' },
+              },
+              required: ['label', 'route'],
+            },
+          },
+        },
+        required: ['reply', 'suggestedActions'],
+      },
+    };
+
+    const callAssistantModel = async (model: string, timeoutMs: number) =>
+      withTimeout(
+        ai.interactions.create({
+          model,
+          input: transcript,
+          system_instruction: systemInstruction,
+          generation_config: { thinking_level: 'minimal' },
+          store: false,
+          response_format: responseSchema,
+        }),
+        timeoutMs
+      );
+
+    try {
+      let usedModel = 'gemini-3.5-flash-lite';
+      let interaction;
+      try {
+        interaction = await callAssistantModel('gemini-3.5-flash-lite', 18000);
+      } catch (primaryErr) {
+        console.warn('Commonly AI primary model failed, retrying with fallback model:', primaryErr);
+        usedModel = 'gemini-helium';
+        interaction = await callAssistantModel('gemini-helium', 25000);
+      }
+
+      const rawText = interaction.output_text?.trim();
+      if (!rawText) {
+        res.status(502).json({ error: 'Commonly AI returned an empty response. Please try again.' });
+        return;
+      }
+
+      const parsed = JSON.parse(rawText) as {
+        reply?: string;
+        suggestedActions?: Array<{ label?: string; route?: string; tab?: string }>;
+      };
+
+      const reply = sanitizeText(parsed.reply, 2400);
+      if (!reply) {
+        res.status(502).json({ error: 'Commonly AI returned an empty answer. Please try again.' });
+        return;
+      }
+
+      const suggestedActions = Array.isArray(parsed.suggestedActions)
+        ? parsed.suggestedActions
+            .map((a) => {
+              const route = sanitizeText(a?.route, 80);
+              const label = sanitizeText(a?.label, 48);
+              const tab = sanitizeText(a?.tab, 40) || undefined;
+              if (!label || !ASSISTANT_ALLOWED_ROUTES.has(route)) return null;
+              return { label, route, ...(tab ? { tab } : {}) };
+            })
+            .filter((a): a is { label: string; route: string; tab?: string } => a !== null)
+            .slice(0, 3)
+        : [];
+
+      res.json({ reply, suggestedActions, model: usedModel });
+    } catch (err) {
+      console.error('Commonly AI assistant error:', err);
+      res.status(502).json({
+        error: 'Commonly AI timed out. Please try again in a moment.',
+      });
+    }
+  });
+
+  // Always return JSON 404 for unknown /api routes (in both dev and prod)
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'API route not found.' });
   });
 
   if (!IS_PROD) {

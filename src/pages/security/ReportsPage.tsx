@@ -103,14 +103,14 @@ export function ReportsPage({
     try {
       const bodyText = formatReportText(rep);
       const pdfBytes = await generateA4TextPdf({
-        headerLabel: 'COMMONLY SECURITY - RISK INTELLIGENCE REPORT',
+        headerLabel: 'COMMONLY - REPORT SNAPSHOT',
         title: rep.title.replace(/[^\x20-\x7E]/g, '-'),
         bodyText,
         footerNote: rep.includesDemo
           ? 'Includes labelled DEMO findings. Verify real repositories for compliance sign-off.'
           : 'Generated strictly from verified non-demo repository scans.',
       });
-      downloadBytes(pdfBytes, `commonly-security-report-${rep.id}.pdf`);
+      downloadBytes(pdfBytes, `commonly-report-${rep.id}.pdf`);
       onToast('Downloaded A4 PDF report.', 'success');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'PDF export failed.', 'error');
@@ -121,7 +121,7 @@ export function ReportsPage({
     const encoder = new TextEncoder();
     downloadBytes(
       encoder.encode(JSON.stringify(JSON.parse(rep.snapshotJson || '{}'), null, 2)),
-      `commonly-security-report-${rep.id}.json`,
+      `commonly-report-${rep.id}.json`,
       'application/json'
     );
     onToast('Downloaded JSON report.', 'success');

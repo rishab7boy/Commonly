@@ -52,16 +52,25 @@ import {
   timestamp,
   uniqueIndex
 } from "drizzle-orm/pg-core";
-var users = pgTable("users", {
-  id: serial("id").primaryKey(),
-  uid: text("uid").notNull().unique(),
-  email: text("email").notNull(),
-  displayName: text("display_name").notNull().default(""),
-  jobTitle: text("job_title").notNull().default("Engineer"),
-  activeOrgId: integer("active_org_id"),
-  createdAt: timestamp("created_at").defaultNow().notNull(),
-  updatedAt: timestamp("updated_at").defaultNow().notNull()
-});
+var users = pgTable(
+  "users",
+  {
+    id: serial("id").primaryKey(),
+    uid: text("uid").notNull().unique(),
+    email: text("email").notNull(),
+    username: text("username"),
+    displayName: text("display_name").notNull().default(""),
+    jobTitle: text("job_title").notNull().default("Engineer"),
+    bio: text("bio").notNull().default(""),
+    phoneNumber: text("phone_number").notNull().default(""),
+    avatarColor: text("avatar_color").notNull().default("#E11D48"),
+    profileCompleted: boolean("profile_completed").notNull().default(false),
+    activeOrgId: integer("active_org_id"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at").defaultNow().notNull()
+  },
+  (t) => [uniqueIndex("uq_users_username").on(t.username)]
+);
 var organisations = pgTable("organisations", {
   id: serial("id").primaryKey(),
   name: text("name").notNull(),
@@ -410,18 +419,24 @@ var adminAuth = getAuth(adminApp);
 // src/middleware/auth.ts
 async function syncAuthenticatedUser(decoded) {
   const email = (decoded.email ?? "").toLowerCase();
-  const displayName = typeof decoded.name === "string" && decoded.name.trim() ? decoded.name.trim().slice(0, 120) : email.split("@")[0] || "User";
+  const phoneNumber = typeof decoded.phone_number === "string" ? decoded.phone_number.trim().slice(0, 32) : "";
+  const signInProvider = typeof decoded.firebase?.sign_in_provider === "string" ? decoded.firebase.sign_in_provider : "password";
+  const fallbackName = email.split("@")[0] || (phoneNumber ? `User ${phoneNumber.slice(-4)}` : "Guest");
+  const displayName = typeof decoded.name === "string" && decoded.name.trim() ? decoded.name.trim().slice(0, 120) : fallbackName;
   try {
+    const updateSet = {
+      updatedAt: /* @__PURE__ */ new Date()
+    };
+    if (email) updateSet.email = email;
+    if (phoneNumber) updateSet.phoneNumber = phoneNumber;
     const [upserted] = await db.insert(users).values({
       uid: decoded.uid,
       email,
+      phoneNumber,
       displayName
     }).onConflictDoUpdate({
       target: users.uid,
-      set: {
-        email,
-        updatedAt: /* @__PURE__ */ new Date()
-      }
+      set: updateSet
     }).returning();
     if (email) {
       await db.update(organisationMemberships).set({
@@ -439,7 +454,12 @@ async function syncAuthenticatedUser(decoded) {
       userId: upserted.id,
       uid: upserted.uid,
       email: upserted.email,
+      username: upserted.username ?? null,
       displayName: upserted.displayName || displayName,
+      phoneNumber: upserted.phoneNumber || phoneNumber,
+      avatarColor: upserted.avatarColor || "#E11D48",
+      profileCompleted: Boolean(upserted.profileCompleted),
+      signInProvider,
       activeOrgId: upserted.activeOrgId ?? null
     };
   } catch (error) {
@@ -458,14 +478,21 @@ var requireAuth = async (req, res, next) => {
     res.status(401).json({ error: "Unauthorized: Empty authentication token" });
     return;
   }
+  let decoded;
   try {
-    const decoded = await adminAuth.verifyIdToken(token);
+    decoded = await adminAuth.verifyIdToken(token);
+  } catch (error) {
+    console.error("Error verifying Firebase ID token:", error);
+    res.status(401).json({ error: "Unauthorized: Invalid or expired session. Please sign in again." });
+    return;
+  }
+  try {
     req.user = decoded;
     req.authContext = await syncAuthenticatedUser(decoded);
     next();
   } catch (error) {
-    console.error("Error verifying Firebase ID token:", error);
-    res.status(401).json({ error: "Unauthorized: Invalid or expired session" });
+    console.error("Error syncing authenticated user profile:", error);
+    res.status(500).json({ error: "Signed in, but could not load your workspace profile right now. Please retry." });
   }
 };
 var requireOrgMembership = async (req, res, next) => {
@@ -627,7 +654,7 @@ async function askSecurityAssistant(params) {
   const ai = getGeminiClient();
   if (!ai) {
     throw new AiUnavailableError(
-      "AI Security Assistant requires GEMINI_API_KEY to be configured on the server. Add your API key in environment secrets to enable live AI guidance."
+      "Commonly AI Assistant requires GEMINI_API_KEY to be configured on the server. Add your API key in environment secrets to enable live AI guidance."
     );
   }
   const safeQuestion = redactSecrets(sanitizePlainText(params.question, 1200));
@@ -651,15 +678,15 @@ async function askSecurityAssistant(params) {
       packageOrFile: redactSecrets(rf.packageOrFile, 160)
     }))
   };
-  const systemInstruction = `You are the Commonly Security AI Assistant for software engineering teams.
+  const systemInstruction = `You are the Commonly AI Assistant for software engineering teams.
 STRICT GROUNDING RULES:
 1. Base all facts strictly on the redacted scanner finding and repository metadata provided in the JSON input.
 2. NEVER invent vulnerabilities, CVE numbers, fixed package versions, or source code lines that are not in the context or well-established public advisory facts tied directly to the provided CVE/package. If a fixed version is unknown, state explicitly to check the upstream advisory.
-3. NEVER claim a fix has been verified unless a new scan completed after the fix shows status resolved. Always advise triggering a verification rescan in Commonly Security.
+3. NEVER claim a fix has been verified unless a new scan completed after the fix shows status resolved. Always advise triggering a verification rescan in Commonly.
 4. NEVER recommend unsafe shortcuts like disabling TLS, bypassing auth checks, or executing unverified shell commands in production.
 5. Keep secrets redacted and never ask users to paste raw credentials or private keys.
 6. Return all 7 structured fields accurately and concisely.`;
-  const model = "gemini-4-hydrogen";
+  const model = "gemini-helium";
   try {
     const interaction = await withTimeout(
       ai.interactions.create({
@@ -763,7 +790,7 @@ async function getGitHubInstallationToken(installationId) {
       Accept: "application/vnd.github+json",
       Authorization: `Bearer ${jwt}`,
       "X-GitHub-Api-Version": "2022-11-28",
-      "User-Agent": "Commonly-Security"
+      "User-Agent": "Commonly"
     }
   });
   let accountLogin;
@@ -781,7 +808,7 @@ async function getGitHubInstallationToken(installationId) {
         Accept: "application/vnd.github+json",
         Authorization: `Bearer ${jwt}`,
         "X-GitHub-Api-Version": "2022-11-28",
-        "User-Agent": "Commonly-Security"
+        "User-Agent": "Commonly"
       }
     }
   );
@@ -799,7 +826,7 @@ async function listInstallationRepositories(installationId) {
       Accept: "application/vnd.github+json",
       Authorization: `Bearer ${token}`,
       "X-GitHub-Api-Version": "2022-11-28",
-      "User-Agent": "Commonly-Security"
+      "User-Agent": "Commonly"
     }
   });
   if (!reposRes.ok) {
@@ -2302,6 +2329,71 @@ function createGitHubWebhookRouter() {
 function createSecurityApiRouter() {
   const router = Router();
   router.use(express.json({ limit: "2mb" }));
+  const USERNAME_REGEX = /^[a-z0-9_]{3,24}$/;
+  const RESERVED_USERNAMES = /* @__PURE__ */ new Set([
+    "admin",
+    "root",
+    "system",
+    "support",
+    "commonly",
+    "api",
+    "auth",
+    "profile",
+    "settings",
+    "security",
+    "onboarding",
+    "help",
+    "about",
+    "terms",
+    "privacy",
+    "contact",
+    "null",
+    "undefined",
+    "me",
+    "you",
+    "mod",
+    "moderator",
+    "staff"
+  ]);
+  const ALLOWED_AVATAR_COLORS = /* @__PURE__ */ new Set([
+    "#E11D48",
+    "#1D4ED8",
+    "#0F172A",
+    "#059669",
+    "#D97706",
+    "#7C3AED",
+    "#0891B2",
+    "#BE123C"
+  ]);
+  const normalizeUsername = (raw) => typeof raw === "string" ? raw.trim().replace(/^@+/, "").toLowerCase() : "";
+  const validateUsername = (normalized) => {
+    if (!normalized) return { valid: false, reason: "Username is required." };
+    if (normalized.length < 3) return { valid: false, reason: "Use at least 3 characters." };
+    if (normalized.length > 24) return { valid: false, reason: "Keep it under 25 characters." };
+    if (!USERNAME_REGEX.test(normalized)) {
+      return { valid: false, reason: "Use only lowercase letters, numbers, and underscores (_)." };
+    }
+    if (RESERVED_USERNAMES.has(normalized)) {
+      return { valid: false, reason: "That username is reserved. Try another one." };
+    }
+    return { valid: true };
+  };
+  router.get("/username-check", requireAuth, async (req, res) => {
+    const normalized = normalizeUsername(req.query.username);
+    const check = validateUsername(normalized);
+    if (!check.valid) {
+      res.json({ valid: false, available: false, normalized, reason: check.reason });
+      return;
+    }
+    const [existing] = await db.select({ id: users.id }).from(users).where(eq3(users.username, normalized)).limit(1);
+    const available = !existing || existing.id === req.authContext.userId;
+    res.json({
+      valid: true,
+      available,
+      normalized,
+      reason: available ? void 0 : "That username is already taken."
+    });
+  });
   router.get("/me", requireAuth, async (req, res) => {
     const authCtx = req.authContext;
     const memberships = await listUserMemberships(authCtx.userId);
@@ -2314,9 +2406,16 @@ function createSecurityApiRouter() {
       user: {
         id: authCtx.userId,
         uid: authCtx.uid,
-        email: authCtx.email,
+        email: userRow?.email ?? authCtx.email,
+        username: userRow?.username ?? null,
         displayName: userRow?.displayName || authCtx.displayName,
         jobTitle: userRow?.jobTitle || "Engineer",
+        bio: userRow?.bio ?? "",
+        phoneNumber: userRow?.phoneNumber || authCtx.phoneNumber || "",
+        avatarColor: userRow?.avatarColor || "#E11D48",
+        profileCompleted: Boolean(userRow?.profileCompleted && userRow?.username),
+        signInProvider: authCtx.signInProvider,
+        createdAt: userRow?.createdAt ?? null,
         activeOrgId: activeOrg?.orgId ?? null
       },
       organisations: memberships,
@@ -2328,14 +2427,81 @@ function createSecurityApiRouter() {
     });
   });
   router.patch("/me", requireAuth, async (req, res) => {
-    const displayName = sanitizePlainText(req.body?.displayName, 120);
-    const jobTitle = sanitizePlainText(req.body?.jobTitle, 80);
-    const [updated] = await db.update(users).set({
-      ...displayName ? { displayName } : {},
-      ...jobTitle ? { jobTitle } : {},
+    const userId = req.authContext.userId;
+    const [current] = await db.select().from(users).where(eq3(users.id, userId)).limit(1);
+    const updates = {
       updatedAt: /* @__PURE__ */ new Date()
-    }).where(eq3(users.id, req.authContext.userId)).returning();
-    res.json({ user: updated });
+    };
+    if (req.body?.displayName !== void 0) {
+      const displayName = sanitizePlainText(req.body.displayName, 120);
+      if (!displayName) {
+        res.status(400).json({ error: "Display name cannot be empty." });
+        return;
+      }
+      updates.displayName = displayName;
+    }
+    if (req.body?.jobTitle !== void 0) {
+      updates.jobTitle = sanitizePlainText(req.body.jobTitle, 80) || "Member";
+    }
+    if (req.body?.bio !== void 0) {
+      updates.bio = sanitizePlainText(req.body.bio, 280);
+    }
+    if (req.body?.avatarColor !== void 0) {
+      const color = typeof req.body.avatarColor === "string" ? req.body.avatarColor.trim().toUpperCase() : "";
+      if (!ALLOWED_AVATAR_COLORS.has(color)) {
+        res.status(400).json({ error: "Please select a valid avatar color." });
+        return;
+      }
+      updates.avatarColor = color;
+    }
+    let finalUsername = current?.username ?? null;
+    if (req.body?.username !== void 0) {
+      const normalized = normalizeUsername(req.body.username);
+      const check = validateUsername(normalized);
+      if (!check.valid) {
+        res.status(400).json({ error: check.reason || "Invalid username." });
+        return;
+      }
+      const [existing] = await db.select({ id: users.id }).from(users).where(eq3(users.username, normalized)).limit(1);
+      if (existing && existing.id !== userId) {
+        res.status(409).json({ error: "That username is already taken. Try another one." });
+        return;
+      }
+      updates.username = normalized;
+      finalUsername = normalized;
+    }
+    const finalDisplayName = updates.displayName ?? current?.displayName ?? "";
+    if (finalUsername && finalDisplayName) {
+      updates.profileCompleted = true;
+    }
+    try {
+      const [updated] = await db.update(users).set(updates).where(eq3(users.id, userId)).returning();
+      res.json({
+        user: {
+          id: updated.id,
+          uid: updated.uid,
+          email: updated.email,
+          username: updated.username ?? null,
+          displayName: updated.displayName,
+          jobTitle: updated.jobTitle,
+          bio: updated.bio,
+          phoneNumber: updated.phoneNumber,
+          avatarColor: updated.avatarColor,
+          profileCompleted: Boolean(updated.profileCompleted && updated.username),
+          signInProvider: req.authContext.signInProvider,
+          createdAt: updated.createdAt,
+          activeOrgId: updated.activeOrgId ?? null
+        }
+      });
+    } catch (err) {
+      const pgCode = err && typeof err === "object" ? err.code ?? err.cause?.code : void 0;
+      if (pgCode === "23505") {
+        res.status(409).json({ error: "That username is already taken. Try another one." });
+        return;
+      }
+      console.error("Failed to update user profile:", err);
+      res.status(500).json({ error: "Could not save profile right now. Please try again." });
+    }
   });
   router.post("/onboarding", requireAuth, async (req, res) => {
     try {
@@ -3584,10 +3750,10 @@ Available tools:
 Return up to 2 short, practical follow-up questions only if helpful to pre-fill the matched tool (otherwise return an empty array).`;
       const interaction = await withTimeout2(
         ai.interactions.create({
-          model: "gemini-4-hydrogen",
+          model: "gemini-3.5-flash-lite",
           input: query,
           system_instruction: systemInstruction,
-          generation_config: { thinking_level: "low" },
+          generation_config: { thinking_level: "minimal" },
           store: false,
           response_format: {
             type: "text",
@@ -3701,7 +3867,7 @@ Return up to 2 short, practical follow-up questions only if helpful to pre-fill 
     try {
       const interaction = await withTimeout2(
         ai.interactions.create({
-          model: "gemini-4-hydrogen",
+          model: "gemini-helium",
           input: JSON.stringify(fields),
           system_instruction: "You explain PDF AcroForm field names in plain, simple everyday English so anyone can fill them accurately. Never ask for passwords, OTPs, PINs, or payment card numbers; if a field looks sensitive, warn the user to leave it blank or verify on the official portal. Return one entry per field name.",
           generation_config: { thinking_level: "low" },
@@ -3772,7 +3938,7 @@ Return up to 2 short, practical follow-up questions only if helpful to pre-fill 
     try {
       const interaction = await withTimeout2(
         ai.interactions.create({
-          model: "gemini-4-hydrogen",
+          model: "gemini-helium",
           input: text2,
           system_instruction: "Explain the pasted utility bill, invoice, fee notice, or official notice in clear, plain everyday language. Extract key charges/line items, important dates or action steps, and things to double-check. Keep tone calm and practical. Do not give legal or financial advice; include a short guidance-only disclaimer.",
           generation_config: { thinking_level: "low" },
@@ -4176,6 +4342,143 @@ Return up to 2 short, practical follow-up questions only if helpful to pre-fill 
       return;
     }
     res.status(400).json({ error: "Unsupported draft task." });
+  });
+  const ASSISTANT_ALLOWED_ROUTES = /* @__PURE__ */ new Set([
+    "/",
+    "/security",
+    "/security/repositories",
+    "/security/findings",
+    "/security/assistant",
+    "/security/scans",
+    "/security/reports",
+    "/security/team",
+    "/security/integrations",
+    "/workspace",
+    "/forms",
+    "/documents",
+    "/tools",
+    "/calculators",
+    "/everyday-help",
+    "/intro",
+    "/auth"
+  ]);
+  app.post("/api/assistant/chat", async (req, res) => {
+    const rawMessages = req.body?.messages;
+    if (!Array.isArray(rawMessages) || rawMessages.length === 0) {
+      res.status(400).json({ error: "Please enter a message for Commonly AI." });
+      return;
+    }
+    const messages = rawMessages.slice(-12).map((m) => {
+      if (!m || typeof m !== "object") return null;
+      const rec = m;
+      const role = rec.role === "assistant" ? "assistant" : "user";
+      const text2 = sanitizeText(rec.text, 1200);
+      return text2 ? { role, text: text2 } : null;
+    }).filter((m) => m !== null);
+    if (messages.length === 0 || messages[messages.length - 1].role !== "user") {
+      res.status(400).json({ error: "The latest message must be from the user." });
+      return;
+    }
+    const currentRoute = sanitizeText(req.body?.currentRoute, 80) || "/";
+    const ai = getGeminiClient2();
+    if (!ai) {
+      res.status(503).json({
+        error: "Commonly AI Assistant is unavailable because GEMINI_API_KEY is not configured on the server."
+      });
+      return;
+    }
+    const systemInstruction = `You are Commonly AI, the helpful, practical built-in assistant for COMMONLY (always identify yourself simply as "Commonly AI" for "COMMONLY").
+Your job is to help visitors, teams, and engineers:
+- Pick the right built-in tool inside COMMONLY and guide them step by step.
+- Answer everyday questions about PRDs, invoices, proposals, meeting notes, NDAs, SOPs, form auto-fill, PDF tools, calculators, or repository risk tracking (Trivy + OSV).
+- Help troubleshoot sign-in issues clearly (e.g., for Firebase auth/unauthorized-domain, tell them to add their preview hostname to Firebase Authentication -> Settings -> Authorized domains; for blocked popups, suggest Email/Password sign-in).
+- Keep answers concise, warm, plain-language, and practical (usually 2-6 sentences or short bullet points). No markdown asterisks or giant essays.
+- NEVER ask users to paste passwords, API keys, OTPs, or private keys.
+- Only include suggestedActions using these exact routes: "/", "/security", "/security/repositories", "/security/findings", "/security/assistant", "/security/scans", "/security/reports", "/workspace", "/forms", "/documents", "/tools", "/calculators", "/everyday-help", "/intro", "/auth". Return 0-2 relevant actions with exact matching route (and optional tab):
+  * Client invoices, proposals/SOW, PRDs, meeting notes, NDAs, SOPs, bug reports, release checklists, HR docs, support replies, vendor matrix -> route "/workspace" (tabs: invoice, proposal, prd, meeting, nda, sop, bug, release, hr, support, vendor)
+  * Form auto-fill, blank fillable PDF, scholarship letter -> route "/forms" (tabs: assistant, upload, scholarship)
+  * Resumes, cover letters, formal application letters -> route "/documents" (tabs: resume, cover, application)
+  * Image to PDF, merge/compress PDF, image resize -> route "/tools" (tabs: img-to-pdf, merge, compress, resize)
+  * Target CGPA, SGPA, percentage, attendance, study planner -> route "/calculators" (tabs: target, sgpa, cgpa, percentage, attendance, study)
+  * Complaint/refund/warranty letters, bill explainer -> route "/everyday-help"
+  * Risk dashboard, repos, Trivy/OSV scans, findings, reports -> route "/security" (or "/security/repositories", "/security/findings", "/security/scans", "/security/reports", "/security/assistant")
+  * Intro video (42s MP4) -> route "/intro"
+  * Sign in / create account -> route "/auth"
+
+The user is currently viewing route: ${currentRoute}.`;
+    const transcript = messages.slice(-8).map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${m.text}`).join("\n");
+    const responseSchema = {
+      type: "text",
+      mime_type: "application/json",
+      schema: {
+        type: "object",
+        properties: {
+          reply: { type: "string" },
+          suggestedActions: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                label: { type: "string" },
+                route: { type: "string" },
+                tab: { type: "string" }
+              },
+              required: ["label", "route"]
+            }
+          }
+        },
+        required: ["reply", "suggestedActions"]
+      }
+    };
+    const callAssistantModel = async (model, timeoutMs) => withTimeout2(
+      ai.interactions.create({
+        model,
+        input: transcript,
+        system_instruction: systemInstruction,
+        generation_config: { thinking_level: "minimal" },
+        store: false,
+        response_format: responseSchema
+      }),
+      timeoutMs
+    );
+    try {
+      let usedModel = "gemini-3.5-flash-lite";
+      let interaction;
+      try {
+        interaction = await callAssistantModel("gemini-3.5-flash-lite", 18e3);
+      } catch (primaryErr) {
+        console.warn("Commonly AI primary model failed, retrying with fallback model:", primaryErr);
+        usedModel = "gemini-helium";
+        interaction = await callAssistantModel("gemini-helium", 25e3);
+      }
+      const rawText = interaction.output_text?.trim();
+      if (!rawText) {
+        res.status(502).json({ error: "Commonly AI returned an empty response. Please try again." });
+        return;
+      }
+      const parsed = JSON.parse(rawText);
+      const reply = sanitizeText(parsed.reply, 2400);
+      if (!reply) {
+        res.status(502).json({ error: "Commonly AI returned an empty answer. Please try again." });
+        return;
+      }
+      const suggestedActions = Array.isArray(parsed.suggestedActions) ? parsed.suggestedActions.map((a) => {
+        const route = sanitizeText(a?.route, 80);
+        const label = sanitizeText(a?.label, 48);
+        const tab = sanitizeText(a?.tab, 40) || void 0;
+        if (!label || !ASSISTANT_ALLOWED_ROUTES.has(route)) return null;
+        return { label, route, ...tab ? { tab } : {} };
+      }).filter((a) => a !== null).slice(0, 3) : [];
+      res.json({ reply, suggestedActions, model: usedModel });
+    } catch (err) {
+      console.error("Commonly AI assistant error:", err);
+      res.status(502).json({
+        error: "Commonly AI timed out. Please try again in a moment."
+      });
+    }
+  });
+  app.use("/api", (_req, res) => {
+    res.status(404).json({ error: "API route not found." });
   });
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import("vite");

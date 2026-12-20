@@ -1,7 +1,28 @@
-import { useState, type FormEvent } from 'react';
-import { ArrowLeft, Loader2, LockKeyhole, Shield } from 'lucide-react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import {
+  ArrowLeft,
+  Check,
+  Copy,
+  Eye,
+  EyeOff,
+  Loader2,
+  LockKeyhole,
+  Mail,
+  RefreshCw,
+  Smartphone,
+  Sparkles,
+  UserRound,
+} from 'lucide-react';
+import type { ConfirmationResult, RecaptchaVerifier } from 'firebase/auth';
 import { BrandMark } from '../../components/BrandMark';
 import { useSecurityAuth } from '../../contexts/SecurityAuthContext';
+import {
+  createPhoneRecaptcha,
+  getFriendlyAuthError,
+  getPendingMagicLinkEmail,
+  isMagicLinkUrl,
+  type FriendlyAuthError,
+} from '../../lib/firebase';
 import type { AppRoute } from '../../types/commonly';
 
 interface AuthPageProps {
@@ -9,183 +30,774 @@ interface AuthPageProps {
   onToast: (message: string, type?: 'success' | 'error' | 'info') => void;
 }
 
+type EmailMode = 'signin' | 'signup' | 'reset';
+type AuthMethodTab = 'password' | 'magic' | 'phone';
+
+function GoogleGlyph() {
+  return (
+    <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0" aria-hidden="true">
+      <path
+        fill="#4285F4"
+        d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.2 3.32v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.1Z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23Z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l3.66-2.84Z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53Z"
+      />
+    </svg>
+  );
+}
+
+function GitHubGlyph() {
+  return (
+    <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0 fill-current" aria-hidden="true">
+      <path d="M12 .5C5.65.5.5 5.65.5 12a11.5 11.5 0 0 0 7.86 10.92c.58.1.79-.25.79-.56v-2c-3.2.7-3.87-1.37-3.87-1.37-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a10.95 10.95 0 0 1 5.78 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.41-2.69 5.39-5.25 5.67.41.36.78 1.06.78 2.13v3.16c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z" />
+    </svg>
+  );
+}
+
+function MicrosoftGlyph() {
+  return (
+    <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0" aria-hidden="true">
+      <rect x="2" y="2" width="9.5" height="9.5" fill="#F25022" />
+      <rect x="12.5" y="2" width="9.5" height="9.5" fill="#7FBA00" />
+      <rect x="2" y="12.5" width="9.5" height="9.5" fill="#00A4EF" />
+      <rect x="12.5" y="12.5" width="9.5" height="9.5" fill="#FFB900" />
+    </svg>
+  );
+}
+
+function AppleGlyph() {
+  return (
+    <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0 fill-current" aria-hidden="true">
+      <path d="M16.36 12.7c.02-2.06 1.68-3.05 1.76-3.1-.96-1.4-2.45-1.59-2.98-1.61-1.26-.13-2.47.74-3.11.74-.64 0-1.64-.72-2.69-.7-1.39.02-2.67.81-3.38 2.05-1.44 2.5-.37 6.2 1.03 8.23.69 1 1.51 2.12 2.58 2.08 1.04-.04 1.43-.67 2.68-.67 1.25 0 1.61.67 2.7.65 1.12-.02 1.82-1.01 2.5-2.02.79-1.15 1.11-2.27 1.13-2.33-.02-.01-2.2-.85-2.22-3.32ZM14.32 6.62c.57-.69.96-1.65.85-2.61-.82.03-1.82.55-2.41 1.24-.52.6-.98 1.58-.86 2.51.92.07 1.85-.46 2.42-1.14Z" />
+    </svg>
+  );
+}
+
 export function AuthPage({ onNavigate, onToast }: AuthPageProps) {
-  const { signInGoogle, signInEmail, signUpEmail, authError } = useSecurityAuth();
-  const [mode, setMode] = useState<'signin' | 'signup'>('signin');
+  const {
+    firebaseUser,
+    signInGoogle,
+    signInGithub,
+    signInMicrosoft,
+    signInApple,
+    signInGuest,
+    signInEmail,
+    signUpEmail,
+    sendEmailMagicLink,
+    finishEmailMagicLink,
+    startPhoneSignIn,
+    sendResetEmail,
+    refreshProfile,
+    authError,
+  } = useSecurityAuth();
+
+  const [methodTab, setMethodTab] = useState<AuthMethodTab>('password');
+  const [mode, setMode] = useState<EmailMode>('signin');
   const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [submitting, setSubmitting] = useState(false);
-  const [localError, setLocalError] = useState<string | null>(null);
+  const [showPassword, setShowPassword] = useState(false);
 
-  const handleSubmit = async (e: FormEvent) => {
-    e.preventDefault();
+  // Magic link states
+  const [magicEmail, setMagicEmail] = useState('');
+  const [magicSent, setMagicSent] = useState(false);
+  const [awaitingMagicEmailConfirm, setAwaitingMagicEmailConfirm] = useState(false);
+
+  // Phone OTP states
+  const [phoneCountryCode, setPhoneCountryCode] = useState('+91');
+  const [phoneLocal, setPhoneLocal] = useState('');
+  const [otpCode, setOtpCode] = useState('');
+  const [confirmationResult, setConfirmationResult] = useState<ConfirmationResult | null>(null);
+  const recaptchaRef = useRef<RecaptchaVerifier | null>(null);
+
+  const [submitting, setSubmitting] = useState(false);
+  const [activeProvider, setActiveProvider] = useState<string | null>(null);
+  const [localError, setLocalError] = useState<FriendlyAuthError | null>(null);
+  const [resetSent, setResetSent] = useState(false);
+  const [copiedDomain, setCopiedDomain] = useState(false);
+
+  // Auto-detect incoming passwordless email link
+  useEffect(() => {
+    if (!isMagicLinkUrl()) return;
+    const saved = getPendingMagicLinkEmail();
+    if (saved) {
+      setSubmitting(true);
+      setActiveProvider('magic');
+      void finishEmailMagicLink(saved)
+        .then(() => {
+          onToast('Signed in via email magic link.', 'success');
+        })
+        .catch((err) => {
+          const friendly = getFriendlyAuthError(err);
+          setLocalError(friendly);
+          setAwaitingMagicEmailConfirm(true);
+          setMethodTab('magic');
+          onToast(friendly.message, 'error');
+        })
+        .finally(() => {
+          setSubmitting(false);
+          setActiveProvider(null);
+        });
+    } else {
+      setMethodTab('magic');
+      setAwaitingMagicEmailConfirm(true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Cleanup reCAPTCHA verifier on unmount
+  useEffect(() => {
+    return () => {
+      if (recaptchaRef.current) {
+        try {
+          recaptchaRef.current.clear();
+        } catch {
+          // ignore
+        }
+        recaptchaRef.current = null;
+      }
+    };
+  }, []);
+
+  const clearFeedback = () => {
     setLocalError(null);
-    setSubmitting(true);
+    setResetSent(false);
+    setMagicSent(false);
+  };
+
+  const handleCopyDomain = async (domain: string) => {
     try {
-      if (mode === 'signup') {
+      await navigator.clipboard.writeText(domain);
+      setCopiedDomain(true);
+      onToast(`Copied ${domain}`, 'success');
+      window.setTimeout(() => setCopiedDomain(false), 1800);
+    } catch {
+      onToast('Select and copy the domain shown above.', 'info');
+    }
+  };
+
+  const handleProvider = async (
+    key: 'google' | 'github' | 'microsoft' | 'apple' | 'guest',
+    label: string,
+    fn: () => Promise<void>
+  ) => {
+    clearFeedback();
+    setSubmitting(true);
+    setActiveProvider(key);
+    try {
+      await fn();
+      onToast(
+        key === 'guest' ? 'Signed in as guest. Create your username next.' : `Signed in with ${label}.`,
+        'success'
+      );
+    } catch (err) {
+      const friendly = getFriendlyAuthError(err);
+      setLocalError(friendly);
+      onToast(friendly.message, 'error');
+    } finally {
+      setSubmitting(false);
+      setActiveProvider(null);
+    }
+  };
+
+  const handlePasswordSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    clearFeedback();
+    setSubmitting(true);
+    setActiveProvider('password');
+    try {
+      if (mode === 'reset') {
+        await sendResetEmail(email);
+        setResetSent(true);
+        onToast('Password reset link sent to your email.', 'success');
+      } else if (mode === 'signup') {
         await signUpEmail(email, password, displayName);
-        onToast('Account created. Setting up your security workspace.', 'success');
+        onToast('Account created. Let’s set up your username profile.', 'success');
       } else {
         await signInEmail(email, password);
-        onToast('Signed in to Commonly Security.', 'success');
+        onToast('Signed in to Commonly.', 'success');
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Authentication failed.';
-      setLocalError(msg);
-      onToast(msg, 'error');
+      const friendly = getFriendlyAuthError(err);
+      setLocalError(friendly);
+      onToast(friendly.message, 'error');
     } finally {
       setSubmitting(false);
+      setActiveProvider(null);
     }
   };
 
-  const handleGoogle = async () => {
-    setLocalError(null);
+  const handleMagicLinkSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    clearFeedback();
     setSubmitting(true);
+    setActiveProvider('magic');
     try {
-      await signInGoogle();
-      onToast('Signed in with Google.', 'success');
+      if (awaitingMagicEmailConfirm) {
+        await finishEmailMagicLink(magicEmail);
+        setAwaitingMagicEmailConfirm(false);
+        onToast('Signed in via email magic link.', 'success');
+      } else {
+        await sendEmailMagicLink(magicEmail);
+        setMagicSent(true);
+        onToast('Magic sign-in link sent. Check your inbox.', 'success');
+      }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Google sign-in failed.';
-      setLocalError(msg);
-      onToast(msg, 'error');
+      const friendly = getFriendlyAuthError(err);
+      setLocalError(friendly);
+      onToast(friendly.message, 'error');
     } finally {
       setSubmitting(false);
+      setActiveProvider(null);
     }
   };
+
+  const handleSendPhoneCode = async (e: FormEvent) => {
+    e.preventDefault();
+    clearFeedback();
+    const cleaned = phoneLocal.replace(/[^\d]/g, '');
+    if (cleaned.length < 7) {
+      setLocalError({
+        code: 'auth/invalid-phone-number',
+        message: 'Enter a valid phone number (at least 7 digits).',
+      });
+      return;
+    }
+    const fullNumber = `${phoneCountryCode}${cleaned}`;
+    setSubmitting(true);
+    setActiveProvider('phone');
+    try {
+      if (!recaptchaRef.current) {
+        recaptchaRef.current = createPhoneRecaptcha('commonly-recaptcha-container');
+      }
+      const result = await startPhoneSignIn(fullNumber, recaptchaRef.current);
+      setConfirmationResult(result);
+      onToast(`Verification code sent to ${fullNumber}.`, 'success');
+    } catch (err) {
+      const friendly = getFriendlyAuthError(err);
+      setLocalError(friendly);
+      onToast(friendly.message, 'error');
+      if (recaptchaRef.current) {
+        try {
+          recaptchaRef.current.clear();
+        } catch {
+          // ignore
+        }
+        recaptchaRef.current = null;
+      }
+    } finally {
+      setSubmitting(false);
+      setActiveProvider(null);
+    }
+  };
+
+  const handleVerifyPhoneOtp = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!confirmationResult) return;
+    clearFeedback();
+    setSubmitting(true);
+    setActiveProvider('phone');
+    try {
+      await confirmationResult.confirm(otpCode.trim());
+      onToast('Phone verified! Let’s set up your username profile.', 'success');
+    } catch (err) {
+      const friendly = getFriendlyAuthError(err);
+      setLocalError(friendly);
+      onToast(friendly.message, 'error');
+    } finally {
+      setSubmitting(false);
+      setActiveProvider(null);
+    }
+  };
+
+  const activeErrorMessage = localError?.message || authError;
+
+  const inputClass =
+    'mt-1 w-full rounded-xl border border-neutral-300 bg-white px-3.5 py-2.5 text-sm text-neutral-950 focus:border-[#1D4ED8] focus:bg-white focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-white dark:focus:border-[#60A5FA] dark:focus:bg-neutral-950';
 
   return (
-    <div className="min-h-screen flex flex-col justify-center bg-[#FAFAFA] px-4 py-12 dark:bg-[#090D16]">
-      <div className="mx-auto w-full max-w-md space-y-6">
+    <div className="web-hero-bg min-h-screen flex flex-col justify-center px-4 py-10">
+      <div className="mx-auto w-full max-w-md space-y-5">
         <button
           type="button"
           onClick={() => onNavigate('/')}
-          className="inline-flex items-center gap-2 text-xs font-semibold text-neutral-600 hover:text-neutral-950 dark:text-neutral-400 dark:hover:text-white"
+          className="inline-flex items-center gap-2 text-xs font-bold text-neutral-600 transition-colors hover:text-[#E11D48] dark:text-neutral-400 dark:hover:text-[#FB7185]"
         >
-          <ArrowLeft className="h-3.5 w-3.5" />
+          <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
           <span>Back to Commonly home</span>
         </button>
 
-        <div className="rounded-2xl border border-neutral-200 bg-white p-6 sm:p-8 shadow-sm dark:border-neutral-800 dark:bg-[#0F172A]">
+        <div className="rounded-2xl border-2 border-neutral-950 bg-white p-6 shadow-[5px_5px_0_#0A0A0A] sm:p-8 dark:border-neutral-700 dark:bg-[#0F172A] dark:shadow-[5px_5px_0_#2563EB]">
           <div className="flex items-center gap-3">
             <BrandMark size={34} />
             <div>
-              <h1 className="text-xl font-bold tracking-tight text-neutral-950 dark:text-white">
-                Commonly Security
+              <h1 className="text-xl font-extrabold tracking-tight text-neutral-950 dark:text-white">
+                COMMONLY
               </h1>
               <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                Know your risks. Fix them before they become incidents.
+                Sign in or create your account with a unique @username.
               </p>
             </div>
           </div>
 
-          <div className="mt-6 grid grid-cols-2 rounded-xl border border-neutral-200 bg-neutral-50 p-1 dark:border-neutral-800 dark:bg-neutral-900">
+          {/* One-click social & SSO providers */}
+          <div className="mt-5 grid grid-cols-2 gap-2.5">
             <button
               type="button"
-              onClick={() => setMode('signin')}
-              className={`rounded-lg py-2 text-xs font-semibold transition-colors ${
-                mode === 'signin'
-                  ? 'bg-white text-neutral-950 shadow-xs dark:bg-neutral-800 dark:text-white'
-                  : 'text-neutral-600 dark:text-neutral-400'
-              }`}
+              disabled={submitting}
+              onClick={() => void handleProvider('google', 'Google', signInGoogle)}
+              className="cartoon-pop flex min-h-[42px] items-center justify-center gap-2 rounded-xl border-2 border-neutral-950 bg-white px-3 text-xs font-bold text-neutral-950 disabled:opacity-60 dark:border-neutral-600 dark:bg-neutral-900 dark:text-white"
             >
-              Sign in
+              {activeProvider === 'google' ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <GoogleGlyph />
+              )}
+              <span>Google</span>
             </button>
+
             <button
               type="button"
-              onClick={() => setMode('signup')}
-              className={`rounded-lg py-2 text-xs font-semibold transition-colors ${
-                mode === 'signup'
-                  ? 'bg-white text-neutral-950 shadow-xs dark:bg-neutral-800 dark:text-white'
-                  : 'text-neutral-600 dark:text-neutral-400'
-              }`}
+              disabled={submitting}
+              onClick={() => void handleProvider('github', 'GitHub', signInGithub)}
+              className="cartoon-pop flex min-h-[42px] items-center justify-center gap-2 rounded-xl border-2 border-neutral-950 bg-white px-3 text-xs font-bold text-neutral-950 disabled:opacity-60 dark:border-neutral-600 dark:bg-neutral-900 dark:text-white"
             >
-              Create account
+              {activeProvider === 'github' ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <GitHubGlyph />
+              )}
+              <span>GitHub</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={() => void handleProvider('microsoft', 'Microsoft', signInMicrosoft)}
+              className="cartoon-pop flex min-h-[42px] items-center justify-center gap-2 rounded-xl border border-neutral-300 bg-white px-3 text-xs font-bold text-neutral-950 disabled:opacity-60 dark:border-neutral-700 dark:bg-neutral-900 dark:text-white"
+            >
+              {activeProvider === 'microsoft' ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <MicrosoftGlyph />
+              )}
+              <span>Microsoft</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={() => void handleProvider('apple', 'Apple', signInApple)}
+              className="cartoon-pop flex min-h-[42px] items-center justify-center gap-2 rounded-xl border border-neutral-300 bg-white px-3 text-xs font-bold text-neutral-950 disabled:opacity-60 dark:border-neutral-700 dark:bg-neutral-900 dark:text-white"
+            >
+              {activeProvider === 'apple' ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <AppleGlyph />
+              )}
+              <span>Apple</span>
             </button>
           </div>
 
+          <div className="my-5 flex items-center gap-3 text-[11px] font-semibold uppercase tracking-wider text-neutral-400">
+            <div className="h-px flex-1 bg-neutral-200 dark:bg-neutral-800" />
+            <span>or choose a method</span>
+            <div className="h-px flex-1 bg-neutral-200 dark:bg-neutral-800" />
+          </div>
+
+          {/* Sign-in method tabs */}
+          <div className="grid grid-cols-3 rounded-xl border border-neutral-300 bg-neutral-100 p-1 dark:border-neutral-700 dark:bg-neutral-900">
+            {(
+              [
+                { id: 'password', label: 'Password', icon: Mail },
+                { id: 'magic', label: 'Magic Link', icon: Sparkles },
+                { id: 'phone', label: 'Phone SMS', icon: Smartphone },
+              ] as const
+            ).map((tab) => {
+              const Icon = tab.icon;
+              const active = methodTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => {
+                    setMethodTab(tab.id);
+                    clearFeedback();
+                  }}
+                  className={`inline-flex items-center justify-center gap-1.5 rounded-lg py-2 text-[11px] font-bold transition-colors ${
+                    active
+                      ? 'bg-neutral-950 text-white dark:bg-[#E11D48] dark:text-white'
+                      : 'text-neutral-600 hover:text-neutral-950 dark:text-neutral-400 dark:hover:text-white'
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* METHOD 1: Email & Password */}
+          {methodTab === 'password' && (
+            <div className="mt-4">
+              {mode !== 'reset' ? (
+                <div className="mb-3 flex items-center justify-between text-xs">
+                  <span className="font-semibold text-neutral-600 dark:text-neutral-400">
+                    {mode === 'signup' ? 'New to Commonly?' : 'Sign in with email'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMode(mode === 'signup' ? 'signin' : 'signup');
+                      clearFeedback();
+                    }}
+                    className="font-bold text-[#E11D48] hover:underline dark:text-[#FB7185]"
+                  >
+                    {mode === 'signup' ? 'Sign in instead' : 'Create account'}
+                  </button>
+                </div>
+              ) : (
+                <div className="mb-3 space-y-1">
+                  <h2 className="text-sm font-bold text-neutral-950 dark:text-white">
+                    Reset your password
+                  </h2>
+                  <p className="text-xs text-neutral-600 dark:text-neutral-400">
+                    Enter your email and we will send a password reset link.
+                  </p>
+                </div>
+              )}
+
+              <form onSubmit={handlePasswordSubmit} className="space-y-3.5">
+                {mode === 'signup' && (
+                  <div>
+                    <label className="block text-xs font-bold text-neutral-700 dark:text-neutral-300">
+                      Full name
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={displayName}
+                      onChange={(e) => setDisplayName(e.target.value)}
+                      placeholder="Alex Rivera"
+                      className={inputClass}
+                    />
+                    <p className="mt-1 text-[11px] text-neutral-500 dark:text-neutral-400">
+                      Right after creating your account, you’ll pick your unique @username profile.
+                    </p>
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-xs font-bold text-neutral-700 dark:text-neutral-300">
+                    Email address
+                  </label>
+                  <input
+                    type="email"
+                    required
+                    autoComplete="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="you@company.com"
+                    className={inputClass}
+                  />
+                </div>
+
+                {mode !== 'reset' && (
+                  <div>
+                    <div className="flex items-center justify-between">
+                      <label className="block text-xs font-bold text-neutral-700 dark:text-neutral-300">
+                        Password
+                      </label>
+                      {mode === 'signin' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMode('reset');
+                            clearFeedback();
+                          }}
+                          className="text-xs font-semibold text-[#1D4ED8] hover:underline dark:text-[#60A5FA]"
+                        >
+                          Forgot password?
+                        </button>
+                      )}
+                    </div>
+                    <div className="relative mt-1">
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        required
+                        minLength={6}
+                        autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="At least 6 characters"
+                        className="w-full rounded-xl border border-neutral-300 bg-white py-2.5 pr-10 pl-3.5 text-sm text-neutral-950 focus:border-[#1D4ED8] focus:bg-white focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-white dark:focus:border-[#60A5FA] dark:focus:bg-neutral-950"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((prev) => !prev)}
+                        aria-label={showPassword ? 'Hide password' : 'Show password'}
+                        className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded p-1 text-neutral-500 hover:text-neutral-950 dark:hover:text-white"
+                      >
+                        {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {resetSent && (
+                  <p
+                    role="status"
+                    className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-xs font-medium text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200"
+                  >
+                    Reset link sent. Check your inbox (and spam folder), then return to sign in.
+                  </p>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="cartoon-pop flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border-2 border-neutral-950 bg-neutral-950 px-4 text-sm font-bold text-white hover:bg-[#E11D48] hover:border-[#E11D48] disabled:opacity-60 dark:border-white dark:bg-white dark:text-neutral-950 dark:hover:bg-[#E11D48] dark:hover:border-[#E11D48] dark:hover:text-white"
+                >
+                  {activeProvider === 'password' && <Loader2 className="h-4 w-4 animate-spin" />}
+                  <span>
+                    {mode === 'reset'
+                      ? 'Send Reset Link'
+                      : mode === 'signup'
+                        ? 'Create Account & Pick Username'
+                        : 'Sign In'}
+                  </span>
+                </button>
+
+                {mode === 'reset' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMode('signin');
+                      clearFeedback();
+                    }}
+                    className="w-full text-center text-xs font-semibold text-neutral-600 hover:text-neutral-950 dark:text-neutral-400 dark:hover:text-white"
+                  >
+                    Back to Sign In
+                  </button>
+                )}
+              </form>
+            </div>
+          )}
+
+          {/* METHOD 2: Passwordless Email Magic Link */}
+          {methodTab === 'magic' && (
+            <form onSubmit={handleMagicLinkSubmit} className="mt-4 space-y-3.5">
+              <p className="text-xs text-neutral-600 dark:text-neutral-400">
+                {awaitingMagicEmailConfirm
+                  ? 'Confirm the email address that received this sign-in link to finish signing in.'
+                  : 'No password needed. We email you a secure one-click link to sign in or create your Commonly account.'}
+              </p>
+
+              <div>
+                <label className="block text-xs font-bold text-neutral-700 dark:text-neutral-300">
+                  Email address
+                </label>
+                <input
+                  type="email"
+                  required
+                  autoComplete="email"
+                  value={magicEmail}
+                  onChange={(e) => setMagicEmail(e.target.value)}
+                  placeholder="you@company.com"
+                  className={inputClass}
+                />
+              </div>
+
+              {magicSent && (
+                <p
+                  role="status"
+                  className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-xs font-medium text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200"
+                >
+                  Magic link sent to {magicEmail}. Open the email in this browser to sign in automatically.
+                </p>
+              )}
+
+              <button
+                type="submit"
+                disabled={submitting}
+                className="cartoon-pop flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border-2 border-neutral-950 bg-neutral-950 px-4 text-sm font-bold text-white hover:bg-[#1D4ED8] hover:border-[#1D4ED8] disabled:opacity-60 dark:border-white dark:bg-white dark:text-neutral-950 dark:hover:bg-[#1D4ED8] dark:hover:border-[#1D4ED8] dark:hover:text-white"
+              >
+                {activeProvider === 'magic' && <Loader2 className="h-4 w-4 animate-spin" />}
+                <span>{awaitingMagicEmailConfirm ? 'Finish Sign-In' : 'Send Magic Link'}</span>
+              </button>
+            </form>
+          )}
+
+          {/* METHOD 3: Phone Number SMS OTP */}
+          {methodTab === 'phone' && (
+            <div className="mt-4 space-y-3.5">
+              {!confirmationResult ? (
+                <form onSubmit={handleSendPhoneCode} className="space-y-3.5">
+                  <p className="text-xs text-neutral-600 dark:text-neutral-400">
+                    Sign in with a 6-digit SMS verification code sent to your mobile number.
+                  </p>
+                  <div>
+                    <label className="block text-xs font-bold text-neutral-700 dark:text-neutral-300">
+                      Mobile number
+                    </label>
+                    <div className="mt-1 flex gap-2">
+                      <select
+                        value={phoneCountryCode}
+                        onChange={(e) => setPhoneCountryCode(e.target.value)}
+                        aria-label="Country code"
+                        className="w-24 rounded-xl border border-neutral-300 bg-white px-2 py-2.5 text-sm font-semibold text-neutral-950 focus:border-[#1D4ED8] focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-white dark:focus:border-[#60A5FA]"
+                      >
+                        <option value="+91">IN +91</option>
+                        <option value="+1">US +1</option>
+                        <option value="+44">UK +44</option>
+                        <option value="+61">AU +61</option>
+                        <option value="+65">SG +65</option>
+                        <option value="+971">AE +971</option>
+                        <option value="+49">DE +49</option>
+                      </select>
+                      <input
+                        type="tel"
+                        required
+                        autoComplete="tel-national"
+                        value={phoneLocal}
+                        onChange={(e) => setPhoneLocal(e.target.value)}
+                        placeholder="9876543210"
+                        className="flex-1 rounded-xl border border-neutral-300 bg-white px-3.5 py-2.5 text-sm text-neutral-950 focus:border-[#1D4ED8] focus:bg-white focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-white dark:focus:border-[#60A5FA] dark:focus:bg-neutral-950"
+                      />
+                    </div>
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="cartoon-pop flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border-2 border-neutral-950 bg-neutral-950 px-4 text-sm font-bold text-white hover:bg-[#1D4ED8] hover:border-[#1D4ED8] disabled:opacity-60 dark:border-white dark:bg-white dark:text-neutral-950 dark:hover:bg-[#1D4ED8] dark:hover:border-[#1D4ED8] dark:hover:text-white"
+                  >
+                    {activeProvider === 'phone' && <Loader2 className="h-4 w-4 animate-spin" />}
+                    <span>Send SMS Code</span>
+                  </button>
+                </form>
+              ) : (
+                <form onSubmit={handleVerifyPhoneOtp} className="space-y-3.5">
+                  <p className="text-xs text-neutral-600 dark:text-neutral-400">
+                    Enter the 6-digit code sent to{' '}
+                    <strong className="text-neutral-950 dark:text-white">
+                      {phoneCountryCode}
+                      {phoneLocal.replace(/[^\d]/g, '')}
+                    </strong>
+                    .
+                  </p>
+                  <div>
+                    <label className="block text-xs font-bold text-neutral-700 dark:text-neutral-300">
+                      Verification code
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      required
+                      maxLength={6}
+                      value={otpCode}
+                      onChange={(e) => setOtpCode(e.target.value.replace(/[^\d]/g, ''))}
+                      placeholder="123456"
+                      className={`${inputClass} font-mono tracking-[0.25em] text-center text-base`}
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={submitting || otpCode.length < 6}
+                    className="cartoon-pop flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border-2 border-neutral-950 bg-neutral-950 px-4 text-sm font-bold text-white hover:bg-[#E11D48] hover:border-[#E11D48] disabled:opacity-60 dark:border-white dark:bg-white dark:text-neutral-950 dark:hover:bg-[#E11D48] dark:hover:border-[#E11D48] dark:hover:text-white"
+                  >
+                    {activeProvider === 'phone' && <Loader2 className="h-4 w-4 animate-spin" />}
+                    <span>Verify & Continue</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmationResult(null);
+                      setOtpCode('');
+                      clearFeedback();
+                    }}
+                    className="w-full text-center text-xs font-semibold text-neutral-600 hover:text-neutral-950 dark:text-neutral-400 dark:hover:text-white"
+                  >
+                    Use a different number
+                  </button>
+                </form>
+              )}
+              <div id="commonly-recaptcha-container" />
+            </div>
+          )}
+
+          {/* Error alert */}
+          {activeErrorMessage && (
+            <div
+              role="alert"
+              className="mt-4 space-y-2.5 rounded-xl border border-red-300 bg-red-50 px-3.5 py-3 text-xs font-medium text-red-800 dark:border-red-800 dark:bg-red-950/60 dark:text-red-200"
+            >
+              <p>{activeErrorMessage}</p>
+              {localError?.unauthorizedDomain && (
+                <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                  <code className="break-all rounded border border-red-200 bg-white px-2 py-1 font-mono text-[11px] text-neutral-900 dark:border-red-900 dark:bg-neutral-950 dark:text-white">
+                    {localError.unauthorizedDomain}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyDomain(localError.unauthorizedDomain!)}
+                    className="inline-flex items-center gap-1 rounded-lg bg-red-700 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-red-800"
+                  >
+                    {copiedDomain ? (
+                      <>
+                        <Check className="h-3 w-3" />
+                        <span>Copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3 w-3" />
+                        <span>Copy domain</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              )}
+              {firebaseUser && (
+                <button
+                  type="button"
+                  onClick={() => void refreshProfile()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-red-300 bg-white px-2.5 py-1 text-[11px] font-bold text-red-800 hover:bg-red-100 dark:border-red-700 dark:bg-neutral-900 dark:text-red-200"
+                >
+                  <RefreshCw className="h-3 w-3" />
+                  <span>Retry workspace sync</span>
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Guest option */}
           <button
             type="button"
             disabled={submitting}
-            onClick={() => void handleGoogle()}
-            className="mt-5 flex min-h-[44px] w-full items-center justify-center gap-2.5 rounded-xl border border-neutral-300 bg-white px-4 text-sm font-semibold text-neutral-900 hover:bg-neutral-50 disabled:opacity-60 dark:border-neutral-700 dark:bg-neutral-900 dark:text-white dark:hover:bg-neutral-800"
+            onClick={() => void handleProvider('guest', 'Guest', signInGuest)}
+            className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-neutral-300 py-2.5 text-xs font-bold text-neutral-700 transition-colors hover:border-[#E11D48] hover:text-[#E11D48] disabled:opacity-60 dark:border-neutral-700 dark:text-neutral-300 dark:hover:border-[#FB7185] dark:hover:text-[#FB7185]"
           >
-            <Shield className="h-4 w-4 text-[#1D4ED8] dark:text-[#60A5FA]" />
-            <span>Continue with Google</span>
+            {activeProvider === 'guest' ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <UserRound className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+            <span>Continue as Guest (pick @username next)</span>
           </button>
 
-          <div className="my-5 flex items-center gap-3 text-xs text-neutral-400">
-            <div className="h-px flex-1 bg-neutral-200 dark:bg-neutral-800" />
-            <span>or use work email</span>
-            <div className="h-px flex-1 bg-neutral-200 dark:bg-neutral-800" />
-          </div>
-
-          <form onSubmit={handleSubmit} className="space-y-4">
-            {mode === 'signup' && (
-              <div>
-                <label className="block text-xs font-semibold text-neutral-700 dark:text-neutral-300">
-                  Full name
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={displayName}
-                  onChange={(e) => setDisplayName(e.target.value)}
-                  placeholder="Alex Rivera"
-                  className="mt-1 w-full rounded-xl border border-neutral-300 bg-white px-3.5 py-2.5 text-sm text-neutral-950 focus:border-neutral-950 focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-white"
-                />
-              </div>
-            )}
-
-            <div>
-              <label className="block text-xs font-semibold text-neutral-700 dark:text-neutral-300">
-                Work email
-              </label>
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@company.com"
-                className="mt-1 w-full rounded-xl border border-neutral-300 bg-white px-3.5 py-2.5 text-sm text-neutral-950 focus:border-neutral-950 focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-white"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-neutral-700 dark:text-neutral-300">
-                Password
-              </label>
-              <input
-                type="password"
-                required
-                minLength={6}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="At least 6 characters"
-                className="mt-1 w-full rounded-xl border border-neutral-300 bg-white px-3.5 py-2.5 text-sm text-neutral-950 focus:border-neutral-950 focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-white"
-              />
-            </div>
-
-            {(localError || authError) && (
-              <p role="alert" className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700 dark:border-red-900 dark:bg-red-950/60 dark:text-red-300">
-                {localError || authError}
-              </p>
-            )}
-
-            <button
-              type="submit"
-              disabled={submitting}
-              className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-neutral-950 px-4 text-sm font-semibold text-white hover:bg-neutral-800 disabled:opacity-60 dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200"
-            >
-              {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
-              <span>{mode === 'signup' ? 'Create Security Account' : 'Sign In'}</span>
-            </button>
-          </form>
-
-          <div className="mt-6 flex items-start gap-2.5 rounded-xl border border-neutral-200 bg-neutral-50 p-3 text-xs text-neutral-600 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-400">
-            <LockKeyhole className="mt-0.5 h-4 w-4 shrink-0 text-neutral-500" />
+          <div className="mt-5 flex items-start gap-2.5 rounded-xl border border-neutral-200 bg-neutral-50 p-3 text-xs text-neutral-600 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-400">
+            <LockKeyhole className="mt-0.5 h-4 w-4 shrink-0 text-[#1D4ED8] dark:text-[#60A5FA]" aria-hidden="true" />
             <p>
-              Tokens are verified server-side and never written to localStorage. Each company workspace is strictly isolated in PostgreSQL.
+              Tokens are verified server-side and never written to localStorage. Your profile and workspace are securely stored in PostgreSQL.
             </p>
           </div>
         </div>

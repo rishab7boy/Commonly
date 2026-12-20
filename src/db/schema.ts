@@ -10,16 +10,25 @@ import {
   uniqueIndex,
 } from 'drizzle-orm/pg-core';
 
-export const users = pgTable('users', {
-  id: serial('id').primaryKey(),
-  uid: text('uid').notNull().unique(),
-  email: text('email').notNull(),
-  displayName: text('display_name').notNull().default(''),
-  jobTitle: text('job_title').notNull().default('Engineer'),
-  activeOrgId: integer('active_org_id'),
-  createdAt: timestamp('created_at').defaultNow().notNull(),
-  updatedAt: timestamp('updated_at').defaultNow().notNull(),
-});
+export const users = pgTable(
+  'users',
+  {
+    id: serial('id').primaryKey(),
+    uid: text('uid').notNull().unique(),
+    email: text('email').notNull(),
+    username: text('username'),
+    displayName: text('display_name').notNull().default(''),
+    jobTitle: text('job_title').notNull().default('Engineer'),
+    bio: text('bio').notNull().default(''),
+    phoneNumber: text('phone_number').notNull().default(''),
+    avatarColor: text('avatar_color').notNull().default('#E11D48'),
+    profileCompleted: boolean('profile_completed').notNull().default(false),
+    activeOrgId: integer('active_org_id'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex('uq_users_username').on(t.username)]
+);
 
 export const organisations = pgTable('organisations', {
   id: serial('id').primaryKey(),

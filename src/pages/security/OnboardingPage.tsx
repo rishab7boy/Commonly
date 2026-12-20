@@ -59,7 +59,7 @@ export function OnboardingPage({ onNavigate, onToast }: OnboardingPageProps) {
                 Set up your company workspace
               </h1>
               <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                Signed in as {user?.email}
+                Signed in as {user?.username ? `@${user.username}` : user?.email || user?.phoneNumber || 'Guest'}
               </p>
             </div>
           </div>
@@ -183,7 +183,7 @@ export function OnboardingPage({ onNavigate, onToast }: OnboardingPageProps) {
             className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-neutral-950 px-5 text-sm font-semibold text-white hover:bg-neutral-800 disabled:opacity-60 dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200"
           >
             {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
-            <span>Launch Commonly Security</span>
+            <span>Launch Commonly</span>
           </button>
         </form>
       </div>

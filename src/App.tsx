@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { AiAssistantWidget } from './components/AiAssistantWidget';
 import { CartoonClickBurst } from './components/CartoonEffects';
 import { CommandPalette } from './components/CommandPalette';
 import { Layout } from './components/Layout';
@@ -12,6 +13,8 @@ import { FormsPage } from './pages/FormsPage';
 import { HomePage } from './pages/HomePage';
 import { AboutPage, ContactPage, PrivacyPage, TermsPage } from './pages/InfoPages';
 import { IntroVideoPage } from './pages/IntroVideoPage';
+import { ProfilePage } from './pages/ProfilePage';
+import { ProfileSetupPage } from './pages/ProfileSetupPage';
 import { ResultsPage } from './pages/ResultsPage';
 import { ToolsPage } from './pages/ToolsPage';
 import { WorkspacePage } from './pages/WorkspacePage';
@@ -29,6 +32,7 @@ import { ScanHistoryPage } from './pages/security/ScanHistoryPage';
 import { SecurityDashboardPage } from './pages/security/SecurityDashboardPage';
 import { TeamPage } from './pages/security/TeamPage';
 import { localRouteProblem, resolveProblem } from './utils/problemRouter';
+import { recordRecentTool } from './utils/recentTools';
 import type { AppRoute, Language, ProblemFinderResponse, SearchMode } from './types/commonly';
 
 const STATIC_ROUTES = new Set<string>([
@@ -47,6 +51,8 @@ const STATIC_ROUTES = new Set<string>([
   '/terms',
   '/contact',
   '/auth',
+  '/profile-setup',
+  '/profile',
   '/onboarding',
   '/security',
   '/security/repositories',
@@ -67,6 +73,13 @@ function isValidAppRoute(path: string): path is AppRoute {
 }
 
 function parseHashRoute(): AppRoute {
+  if (
+    typeof window !== 'undefined' &&
+    window.location.search.includes('oobCode=') &&
+    window.location.search.includes('mode=signIn')
+  ) {
+    return '/auth';
+  }
   const rawHash = window.location.hash.replace(/^#/, '');
   if (rawHash) {
     const cleanPath = rawHash.split('?')[0];
@@ -85,7 +98,7 @@ function AppInner() {
   const [commandOpen, setCommandOpen] = useState(false);
 
   const { toasts, pushToast, dismissToast } = useToasts();
-  const { firebaseUser, authLoading, profileLoading, activeOrg } = useSecurityAuth();
+  const { firebaseUser, user, authLoading, profileLoading, activeOrg } = useSecurityAuth();
 
   const [language, setLanguage] = useState<Language>(() => {
     try {
@@ -152,6 +165,7 @@ function AppInner() {
     (nextRoute: AppRoute, tab?: string, prefill?: Record<string, string>) => {
       setActiveTab(tab);
       setToolPrefill(prefill);
+      recordRecentTool(nextRoute, tab);
       const targetHash = `#${nextRoute}`;
       if (window.location.hash !== targetHash) {
         window.location.hash = nextRoute;
@@ -164,10 +178,16 @@ function AppInner() {
 
   // Redirect signed-in user visiting /auth automatically
   useEffect(() => {
-    if (route === '/auth' && !authLoading && !profileLoading && firebaseUser) {
-      navigate(activeOrg ? '/security' : '/onboarding');
+    if (route === '/auth' && !authLoading && !profileLoading && firebaseUser && user) {
+      if (!user.profileCompleted || !user.username) {
+        navigate('/profile-setup');
+      } else if (activeOrg) {
+        navigate('/security');
+      } else {
+        navigate('/profile');
+      }
     }
-  }, [activeOrg, authLoading, firebaseUser, navigate, profileLoading, route]);
+  }, [activeOrg, authLoading, firebaseUser, navigate, profileLoading, route, user]);
 
   const handleSearchProblem = async (query: string, mode: SearchMode = 'auto') => {
     const trimmed = query.trim();
@@ -225,6 +245,33 @@ function AppInner() {
     );
   }
 
+  if (route === '/profile-setup') {
+    if (!authLoading && !firebaseUser) {
+      return (
+        <>
+          <AuthPage onNavigate={(r) => navigate(r)} onToast={pushToast} />
+          <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+        </>
+      );
+    }
+    if (authLoading || (firebaseUser && profileLoading && !user)) {
+      return (
+        <div className="web-hero-bg min-h-screen flex items-center justify-center">
+          <p className="text-sm font-medium text-neutral-600 dark:text-neutral-300">
+            Preparing your profile...
+          </p>
+        </div>
+      );
+    }
+    return (
+      <>
+        <ProfileSetupPage onNavigate={(r) => navigate(r)} onToast={pushToast} />
+        <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+        <CartoonClickBurst />
+      </>
+    );
+  }
+
   if (route === '/onboarding') {
     if (!authLoading && !firebaseUser) {
       return (
@@ -248,7 +295,7 @@ function AppInner() {
       return (
         <div className="min-h-screen flex items-center justify-center bg-[#FAFAFA] dark:bg-[#090D16]">
           <p className="text-sm font-medium text-neutral-600 dark:text-neutral-300">
-            Loading Commonly Security workspace...
+            Loading Commonly workspace...
           </p>
         </div>
       );
@@ -321,6 +368,7 @@ function AppInner() {
           onClose={() => setCommandOpen(false)}
           onJump={(r, tab) => navigate(r, tab)}
         />
+        <AiAssistantWidget currentRoute={route} onNavigate={(r, tab) => navigate(r, tab)} />
         <ToastContainer toasts={toasts} onDismiss={dismissToast} />
       </>
     );
@@ -382,6 +430,21 @@ function AppInner() {
           <EverydayHelpPage initialTab={activeTab} prefill={toolPrefill} />
         )}
 
+        {route === '/profile' &&
+          (authLoading || (firebaseUser && profileLoading && !user) ? (
+            <div className="flex min-h-[50vh] items-center justify-center">
+              <p className="text-sm font-medium text-neutral-600 dark:text-neutral-300">
+                Loading your profile...
+              </p>
+            </div>
+          ) : !firebaseUser ? (
+            <AuthPage onNavigate={(r) => navigate(r)} onToast={pushToast} />
+          ) : !user?.profileCompleted || !user?.username ? (
+            <ProfileSetupPage onNavigate={(r) => navigate(r)} onToast={pushToast} />
+          ) : (
+            <ProfilePage onNavigate={(r) => navigate(r)} onToast={pushToast} />
+          ))}
+
         {route === '/about' && <AboutPage onNavigate={(r) => navigate(r)} />}
         {route === '/privacy' && <PrivacyPage />}
         {route === '/terms' && <TermsPage />}
@@ -394,6 +457,7 @@ function AppInner() {
         onJump={(r, tab) => navigate(r, tab)}
       />
 
+      <AiAssistantWidget currentRoute={route} onNavigate={(r, tab) => navigate(r, tab)} />
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
       <CartoonClickBurst />
     </>

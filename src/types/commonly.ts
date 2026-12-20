@@ -14,6 +14,8 @@ export type AppRoute =
   | '/terms'
   | '/contact'
   | '/auth'
+  | '/profile-setup'
+  | '/profile'
   | '/onboarding'
   | '/security'
   | '/security/repositories'

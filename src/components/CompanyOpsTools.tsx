@@ -48,7 +48,7 @@ function InputField({
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
-        className="min-h-[42px] w-full rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2 text-sm text-neutral-950 placeholder:text-neutral-400 focus:border-neutral-950 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#0B0B0B] dark:text-white dark:placeholder:text-neutral-500 dark:focus:border-white"
+        className="min-h-[42px] w-full rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2 text-sm text-neutral-950 placeholder:text-neutral-400 focus:border-neutral-950 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#0B0B0B] dark:text-white dark:focus:bg-[#0B0B0B] dark:placeholder:text-neutral-500 dark:focus:border-white"
       />
     </label>
   );
@@ -148,7 +148,7 @@ export function PrdSpecBuilder() {
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
             placeholder="Describe what customers/teams keep struggling with, must-have workflows, and what should stay out of scope for v1..."
-            className="w-full rounded-xl border border-neutral-200 bg-neutral-50 p-3 text-sm text-neutral-950 focus:border-neutral-950 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#0B0B0B] dark:text-white dark:focus:border-white"
+            className="w-full rounded-xl border border-neutral-200 bg-neutral-50 p-3 text-sm text-neutral-950 focus:border-neutral-950 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#0B0B0B] dark:text-white dark:focus:bg-[#0B0B0B] dark:focus:border-white"
           />
         </label>
         <label className="block space-y-1.5">
@@ -160,7 +160,7 @@ export function PrdSpecBuilder() {
             value={apiHints}
             onChange={(e) => setApiHints(e.target.value)}
             placeholder="e.g. GET /api/audit-logs?from=&to=, requires admin role, store 90 days..."
-            className="w-full rounded-xl border border-neutral-200 bg-neutral-50 p-3 font-mono text-xs text-neutral-950 focus:border-neutral-950 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#0B0B0B] dark:text-white dark:focus:border-white"
+            className="w-full rounded-xl border border-neutral-200 bg-neutral-50 p-3 font-mono text-xs text-neutral-950 focus:border-neutral-950 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#0B0B0B] dark:text-white dark:focus:bg-[#0B0B0B] dark:focus:border-white"
           />
         </label>
         {error && <p className="text-xs font-medium text-[#DC2626] dark:text-[#FB7185]">{error}</p>}
@@ -275,7 +275,7 @@ export function SupportReplyBuilder() {
             value={details}
             onChange={(e) => setDetails(e.target.value)}
             placeholder="e.g. Checkout webhooks were delayed for 40 minutes due to a third-party outage; orders are now processing normally..."
-            className="w-full rounded-xl border border-neutral-200 bg-neutral-50 p-3 text-sm text-neutral-950 focus:border-neutral-950 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#0B0B0B] dark:text-white dark:focus:border-white"
+            className="w-full rounded-xl border border-neutral-200 bg-neutral-50 p-3 text-sm text-neutral-950 focus:border-neutral-950 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#0B0B0B] dark:text-white dark:focus:bg-[#0B0B0B] dark:focus:border-white"
           />
         </label>
         <label className="block space-y-1.5">
@@ -287,7 +287,7 @@ export function SupportReplyBuilder() {
             value={nextStep}
             onChange={(e) => setNextStep(e.target.value)}
             placeholder="e.g. Reviewing duplicate charge for Ticket #482; refund confirmation within 3 business days..."
-            className="w-full rounded-xl border border-neutral-200 bg-neutral-50 p-3 text-sm text-neutral-950 focus:border-neutral-950 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#0B0B0B] dark:text-white dark:focus:border-white"
+            className="w-full rounded-xl border border-neutral-200 bg-neutral-50 p-3 text-sm text-neutral-950 focus:border-neutral-950 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#0B0B0B] dark:text-white dark:focus:bg-[#0B0B0B] dark:focus:border-white"
           />
         </label>
         {error && <p className="text-xs font-medium text-[#DC2626] dark:text-[#FB7185]">{error}</p>}
@@ -462,7 +462,7 @@ export function HrDocsBuilder() {
             value={highlights}
             onChange={(e) => setHighlights(e.target.value)}
             placeholder={docType === 'jd' ? 'Required stack/skills, team context, interview process...' : 'Projects completed, conduct notes, or special terms...'}
-            className="w-full rounded-xl border border-neutral-200 bg-neutral-50 p-3 text-sm text-neutral-950 focus:border-neutral-950 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#0B0B0B] dark:text-white dark:focus:border-white"
+            className="w-full rounded-xl border border-neutral-200 bg-neutral-50 p-3 text-sm text-neutral-950 focus:border-neutral-950 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#0B0B0B] dark:text-white dark:focus:bg-[#0B0B0B] dark:focus:border-white"
           />
         </label>
         {error && <p className="text-xs font-medium text-[#DC2626] dark:text-[#FB7185]">{error}</p>}
@@ -563,7 +563,7 @@ export function SopProcessBuilder() {
             value={rawSteps}
             onChange={(e) => setRawSteps(e.target.value)}
             placeholder={'Confirm signed proposal and advance invoice payment\nCreate shared client workspace and kick-off doc\nAssign project lead and schedule weekly check-in\nVerify access permissions before sharing deliverables'}
-            className="w-full rounded-xl border border-neutral-200 bg-neutral-50 p-3 text-sm text-neutral-950 focus:border-neutral-950 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#0B0B0B] dark:text-white dark:focus:border-white"
+            className="w-full rounded-xl border border-neutral-200 bg-neutral-50 p-3 text-sm text-neutral-950 focus:border-neutral-950 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#0B0B0B] dark:text-white dark:focus:bg-[#0B0B0B] dark:focus:border-white"
           />
         </label>
         {error && <p className="text-xs font-medium text-[#DC2626] dark:text-[#FB7185]">{error}</p>}
@@ -718,7 +718,7 @@ export function SecurityPolicyBuilder() {
             rows={5}
             value={dataHandled}
             onChange={(e) => setDataHandled(e.target.value)}
-            className="w-full rounded-xl border border-neutral-200 bg-neutral-50 p-3 text-sm text-neutral-950 focus:border-neutral-950 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#0B0B0B] dark:text-white dark:focus:border-white"
+            className="w-full rounded-xl border border-neutral-200 bg-neutral-50 p-3 text-sm text-neutral-950 focus:border-neutral-950 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#0B0B0B] dark:text-white dark:focus:bg-[#0B0B0B] dark:focus:border-white"
           />
         </label>
         {error && <p className="text-xs font-medium text-[#DC2626] dark:text-[#FB7185]">{error}</p>}
@@ -1016,7 +1016,7 @@ function DraftOutputPanel({
         value={output}
         onChange={(e) => setOutput(e.target.value)}
         placeholder={placeholder}
-        className="w-full flex-1 rounded-xl border border-neutral-200 bg-neutral-50 p-3 font-mono text-xs leading-relaxed text-neutral-950 focus:border-neutral-950 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#0B0B0B] dark:text-white dark:focus:border-white"
+        className="w-full flex-1 rounded-xl border border-neutral-200 bg-neutral-50 p-3 font-mono text-xs leading-relaxed text-neutral-950 focus:border-neutral-950 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-[#0B0B0B] dark:text-white dark:focus:bg-[#0B0B0B] dark:focus:border-white"
       />
     </div>
   );

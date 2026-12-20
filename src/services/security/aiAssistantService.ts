@@ -95,7 +95,7 @@ export async function askSecurityAssistant(params: {
   const ai = getGeminiClient();
   if (!ai) {
     throw new AiUnavailableError(
-      'AI Security Assistant requires GEMINI_API_KEY to be configured on the server. Add your API key in environment secrets to enable live AI guidance.'
+      'Commonly AI Assistant requires GEMINI_API_KEY to be configured on the server. Add your API key in environment secrets to enable live AI guidance.'
     );
   }
 
@@ -124,16 +124,16 @@ export async function askSecurityAssistant(params: {
     })),
   };
 
-  const systemInstruction = `You are the Commonly Security AI Assistant for software engineering teams.
+  const systemInstruction = `You are the Commonly AI Assistant for software engineering teams.
 STRICT GROUNDING RULES:
 1. Base all facts strictly on the redacted scanner finding and repository metadata provided in the JSON input.
 2. NEVER invent vulnerabilities, CVE numbers, fixed package versions, or source code lines that are not in the context or well-established public advisory facts tied directly to the provided CVE/package. If a fixed version is unknown, state explicitly to check the upstream advisory.
-3. NEVER claim a fix has been verified unless a new scan completed after the fix shows status resolved. Always advise triggering a verification rescan in Commonly Security.
+3. NEVER claim a fix has been verified unless a new scan completed after the fix shows status resolved. Always advise triggering a verification rescan in Commonly.
 4. NEVER recommend unsafe shortcuts like disabling TLS, bypassing auth checks, or executing unverified shell commands in production.
 5. Keep secrets redacted and never ask users to paste raw credentials or private keys.
 6. Return all 7 structured fields accurately and concisely.`;
 
-  const model = 'gemini-4-hydrogen';
+  const model = 'gemini-helium';
 
   try {
     const interaction = await withTimeout(

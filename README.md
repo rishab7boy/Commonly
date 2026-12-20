@@ -1,44 +1,52 @@
-# COMMONLY
+# COMMONLY Security
 
-Solutions built for everyone. Made for everyday life.
+**Know your risks. Fix them before they become incidents.**
 
-COMMONLY is a privacy-first web app for everyday forms, student calculators, documents, browser file tools, and plain-language guidance.
+Commonly Security is an AI-powered Security Intelligence & Risk Management Platform built for software companies, startups, agencies, and engineering teams—integrated alongside Commonly’s company operations toolkit.
 
-## Features
-- **Browser-first Problem Finder**: Instant keyword routing works with **no backend and no API key**, with optional AI upgrade (6-second timeout and quiet fallback).
-- **Student Calculators Hub**: SGPA calculator, CGPA calculator (with SVG trend line chart), Target CGPA planner (with live what-if slider), CGPA to percentage converter, Attendance calculator (75% tracker), Exam countdown & study planner, Grade converter, Unit/Age/Date calculators, Word counter, and Document checklist builder.
-- **Smart Form Assistant**: 10-step Scholarship application letter builder (A4 PDF export) and browser-side fillable PDF reader/filler.
-- **Browser File Tools**: Image to PDF, PDF Merge, PDF Compress, and Image Resize — processed locally with zero file uploads.
-- **Documents & Everyday Help**: Application letters, Cover letters, Resume builder, Complaint/Refund/Warranty drafts, and Bill/Notice explainer.
+## Core Security Workflow
 
-## Local Development
+`DISCOVER -> ANALYSE -> PRIORITISE -> ASSIGN -> RESOLVE -> VERIFY`
+
+## Architecture & Key Modules
+
+- **Security Dashboard (`/security`)**: Connected repositories, severity counts, exposed secrets, vulnerable dependencies, misconfigurations, transparent documented health calculation, scan risk trends, and latest audit activity.
+- **GitHub App Integration (`/security/integrations`)**: Server-side RS256 GitHub App JWT authentication (`GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY`), installation repository sync, HMAC-SHA256 webhook verification (`GITHUB_WEBHOOK_SECRET`), revocable access, and honest unconfigured fallback + explicit Demonstration Mode.
+- **Isolated Security Scanners**: Normalized parsing and `execFile` (`shell: false`) execution of **Trivy** (CVEs, secrets, IaC misconfigs) and **OSV-Scanner** (open-source dependency advisories) in restricted temporary workspaces without executing customer build/install scripts.
+- **Vulnerability Management (`/security/findings`)**: Searchable, paginated findings registry with developer assignment, remediation deadlines, discussion comments, admin-approved risk acceptance, and verification via rescan.
+- **AI Security Assistant (`/security/assistant`)**: Grounded strictly on redacted scanner findings using `@google/genai` (`ai.interactions.create`), returning 7 structured sections (simple explanation, technical explanation, potential impact, affected component, recommended fix, verification steps, trusted references).
+- **Risk Prioritisation Engine**: Weighted transparent scoring combining severity, public exploits, active exploitation, environment (`production`/`staging`/`internal`), internet exposure, upstream fix availability, and business criticality.
+- **Multi-Tenant RBAC & Audit Logs (`/security/team`, `/security/reports`, `/security/settings`)**: PostgreSQL + Drizzle ORM multi-tenant isolation (`org_id` scoped on all queries), Firebase Authentication, Admin/Developer roles, and executive A4 PDF / JSON reports clearly distinguishing real scan results from demonstration data.
+
+## Local Setup
 
 ```bash
 npm install
-npm run dev
 ```
 
-Runs the Express + Vite server on `http://localhost:3000`.
+### 1. Environment Variables
+Copy `.env.example` to `.env` (or configure secrets in AI Studio / Cloud Run):
+- `SQL_HOST`, `SQL_DB_NAME`, `SQL_USER`, `SQL_PASSWORD`, `SQL_ADMIN_USER`, `SQL_ADMIN_PASSWORD`
+- `GEMINI_API_KEY` (server-side AI Security Assistant)
+- `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_WEBHOOK_SECRET` (optional for real GitHub App sync; otherwise public repos, JSON upload, and Demonstration Mode work cleanly)
 
-## Deploy
-
-### Static Hosting (Vercel, Netlify, Cloudflare Pages, GitHub Pages)
-Everything — including Problem Finder routing, all calculators, documents, and PDF/image tools — runs in the browser with no backend required.
-
-- **Build command:** `npm run build`
-- **Output folder:** `dist`
-- **Routing:** Hash-based routing (`#/forms`, `#/calculators`, etc.) works automatically on every static host, even in subpaths.
-- **SPA rewrite config (included):**
-  - **Vercel:** `vercel.json` rewrites non-`/api/` paths to `/index.html`.
-  - **Netlify:** `public/_redirects` maps `/* /index.html 200`.
-
-### Environment Variables
-- `GEMINI_API_KEY` *(server-only, optional)*: Enables AI-enhanced classification on `/api/problem-finder`, PDF field help on `/api/explain-pdf-fields`, and bill explanations on `/api/explain-bill`. Never expose this in `VITE_` client variables.
-- `VITE_AI_API_BASE` *(client, optional)*: Optional base URL (e.g. `https://your-api.example.com`) if your static frontend points to a separate serverless backend exposing `/api/problem-finder`. Leave unset for same-origin or pure static hosting.
-
-### Full-Stack Node Deployment
+### 2. Push Database Schema
 ```bash
-npm run build
-NODE_ENV=production npm start
+npx drizzle-kit push --config=src/db/drizzle.config.ts
 ```
-Serves `dist/` and `/api/*` routes on port `3000`.
+
+### 3. Install Optional Host Scanners
+For live host-side scanning in `Repositories`:
+- Install [Trivy](https://aquasecurity.github.io/trivy/) (`trivy --version`)
+- Install [OSV-Scanner](https://google.github.io/osv-scanner/) (`osv-scanner --version`)
+
+Or upload `trivy fs --format json` / `osv-scanner --format json` reports directly per repository.
+
+## Development & Production
+
+```bash
+npm run dev       # Express + Vite middleware on port 3000
+npm run lint      # TypeScript type-check
+npm run build     # Vite production bundle -> dist/
+npm test          # Node test suite (or npx tsx --test tests/security.test.ts)
+```

@@ -12,7 +12,20 @@ export type AppRoute =
   | '/about'
   | '/privacy'
   | '/terms'
-  | '/contact';
+  | '/contact'
+  | '/auth'
+  | '/onboarding'
+  | '/security'
+  | '/security/repositories'
+  | '/security/findings'
+  | '/security/assistant'
+  | '/security/scans'
+  | '/security/reports'
+  | '/security/team'
+  | '/security/integrations'
+  | '/security/settings'
+  | `/security/repositories/${string}`
+  | `/security/findings/${string}`;
 
 export type Language = 'en' | 'hi';
 

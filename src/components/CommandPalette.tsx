@@ -10,6 +10,15 @@ interface CommandPaletteProps {
 }
 
 const EXTRA_PAGES: Array<{ id: string; title: string; category: string; route: AppRoute; keywords: string }> = [
+  { id: 'sec-overview', title: 'Security Dashboard Overview', category: 'Commonly Security', route: '/security', keywords: 'security dashboard risk vulnerabilities overview' },
+  { id: 'sec-repos', title: 'Connected Repositories', category: 'Commonly Security', route: '/security/repositories', keywords: 'github repos scan repositories' },
+  { id: 'sec-findings', title: 'Security Findings & Triage', category: 'Commonly Security', route: '/security/findings', keywords: 'cve vulnerabilities secrets misconfigurations findings' },
+  { id: 'sec-assistant', title: 'AI Security Assistant', category: 'Commonly Security', route: '/security/assistant', keywords: 'ai assistant cve remediation fix' },
+  { id: 'sec-scans', title: 'Scan History (Trivy & OSV-Scanner)', category: 'Commonly Security', route: '/security/scans', keywords: 'trivy osv scan history' },
+  { id: 'sec-reports', title: 'Security Reports & PDF Export', category: 'Commonly Security', route: '/security/reports', keywords: 'reports executive pdf security' },
+  { id: 'sec-team', title: 'Team & RBAC Permissions', category: 'Commonly Security', route: '/security/team', keywords: 'team invite admin developer audit logs' },
+  { id: 'sec-integrations', title: 'GitHub App & Scanner Integrations', category: 'Commonly Security', route: '/security/integrations', keywords: 'github app webhook integrations demo' },
+  { id: 'sec-settings', title: 'Organisation & Profile Settings', category: 'Commonly Security', route: '/security/settings', keywords: 'settings company profile' },
   { id: 'page-home', title: 'Home', category: 'Navigation', route: '/', keywords: 'home start search' },
   { id: 'page-workspace', title: 'Business & Software Teams', category: 'Navigation', route: '/workspace', keywords: 'business software company invoice proposal bug nda meeting release' },
   { id: 'page-intro', title: 'Intro Video (42s MP4)', category: 'Media', route: '/intro', keywords: 'video intro mp4 reel download vertical commonly' },
@@ -26,14 +35,6 @@ export function CommandPalette({ open, onClose, onJump }: CommandPaletteProps) {
 
   const items = useMemo(() => {
     const all = [
-      ...TOOL_DIRECTORY.map((t) => ({
-        id: t.id,
-        title: t.title,
-        category: t.category,
-        route: t.route,
-        tab: t.tab,
-        hay: `${t.title} ${t.category} ${t.description} ${t.keywords.join(' ')}`.toLowerCase(),
-      })),
       ...EXTRA_PAGES.map((p) => ({
         id: p.id,
         title: p.title,
@@ -41,6 +42,14 @@ export function CommandPalette({ open, onClose, onJump }: CommandPaletteProps) {
         route: p.route,
         tab: undefined,
         hay: `${p.title} ${p.category} ${p.keywords}`.toLowerCase(),
+      })),
+      ...TOOL_DIRECTORY.map((t) => ({
+        id: t.id,
+        title: t.title,
+        category: t.category,
+        route: t.route,
+        tab: t.tab,
+        hay: `${t.title} ${t.category} ${t.description} ${t.keywords.join(' ')}`.toLowerCase(),
       })),
     ];
 
@@ -105,8 +114,8 @@ export function CommandPalette({ open, onClose, onJump }: CommandPaletteProps) {
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Jump to any tool, calculator, or page..."
-            aria-label="Search tools and pages"
+            placeholder="Jump to security console, repositories, findings, or company tools..."
+            aria-label="Search platform and tools"
             className="w-full bg-transparent text-sm text-neutral-950 placeholder:text-neutral-400 focus:outline-none dark:text-white dark:placeholder:text-neutral-500"
           />
           <button
@@ -122,7 +131,7 @@ export function CommandPalette({ open, onClose, onJump }: CommandPaletteProps) {
         <ul className="max-h-80 overflow-y-auto p-2" role="listbox">
           {items.length === 0 ? (
             <li className="px-4 py-8 text-center text-sm text-neutral-500 dark:text-neutral-400">
-              No matching tool or page found.
+              No matching page or tool found.
             </li>
           ) : (
             items.map((item, idx) => {
@@ -163,7 +172,7 @@ export function CommandPalette({ open, onClose, onJump }: CommandPaletteProps) {
         </ul>
 
         <div className="flex items-center justify-between border-t border-neutral-200 px-4 py-2 text-[11px] text-neutral-500 dark:border-neutral-800 dark:text-neutral-400">
-          <span>Use ↑ ↓ to navigate · Enter to open</span>
+          <span>Use Up / Down arrows · Enter to open</span>
           <span className="font-mono">Esc</span>
         </div>
       </div>

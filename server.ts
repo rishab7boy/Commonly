@@ -4,6 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
+import { createGitHubWebhookRouter, createSecurityApiRouter } from './src/routes/securityRoutes.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -591,6 +592,40 @@ function localExplainBill(text: string, note?: string) {
 async function createServer() {
   const app = express();
   app.disable('x-powered-by');
+  app.set('trust proxy', 1);
+
+  // Security headers (iframe-compatible for AI Studio preview)
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(self), geolocation=()');
+    if (IS_PROD) {
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
+    next();
+  });
+
+  // Lightweight sliding-window API rate limiter
+  const rateHits = new Map<string, number[]>();
+  app.use('/api', (req, res, next) => {
+    const key = req.ip || 'unknown';
+    const now = Date.now();
+    const recent = (rateHits.get(key) ?? []).filter((t) => now - t < 60_000);
+    if (recent.length >= 180) {
+      res.status(429).json({ error: 'Too many API requests. Please wait a moment and try again.' });
+      return;
+    }
+    recent.push(now);
+    rateHits.set(key, recent);
+    if (rateHits.size > 5000) rateHits.clear();
+    next();
+  });
+
+  // Mount GitHub webhook router BEFORE express.json so raw body HMAC-SHA256 verification works cleanly
+  app.use('/api/integrations/github', createGitHubWebhookRouter());
+  // Mount Commonly Security API router
+  app.use('/api/security', createSecurityApiRouter());
+
   app.use(express.json({ limit: '64kb' }));
 
   app.post('/api/problem-finder', async (req, res) => {

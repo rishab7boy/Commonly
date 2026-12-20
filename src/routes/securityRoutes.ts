@@ -1,0 +1,1138 @@
+import express, { Router } from 'express';
+import { and, desc, eq } from 'drizzle-orm';
+import { db } from '../db/index.ts';
+import {
+  acceptedRisks,
+  auditLogs,
+  findingAssignments,
+  findingComments,
+  githubInstallations,
+  notifications,
+  organisationMemberships,
+  organisations,
+  reports,
+  repositories,
+  scanJobs,
+  securityFindings,
+  users,
+} from '../db/schema.ts';
+import {
+  requireAuth,
+  requireOrgAdmin,
+  requireOrgMembership,
+  type AuthRequest,
+} from '../middleware/auth.ts';
+import {
+  AiUnavailableError,
+  askSecurityAssistant,
+  isAiProviderConfigured,
+} from '../services/security/aiAssistantService.ts';
+import {
+  getGitHubAppConfig,
+  verifyGitHubWebhookSignature,
+} from '../services/security/githubService.ts';
+import {
+  detectScannerBinaries,
+  type RepoScanContext,
+} from '../services/security/scannerNormalizer.ts';
+import {
+  buildAndSaveReport,
+  connectGitHubInstallationForOrg,
+  createWorkspaceForUser,
+  executeDemoScanForRepo,
+  getDashboardOverview,
+  getFindingFullDetail,
+  listFindingsFiltered,
+  listRepositoriesWithCounts,
+  listUserMemberships,
+  logAuditEvent,
+  recomputeRepoFindingsPriority,
+  setupDemoWorkspace,
+  triggerRealOrImportedScan,
+} from '../services/security/securityStore.ts';
+import { redactSecrets, sanitizePlainText } from '../services/security/secretRedactor.ts';
+
+function parseIntId(raw: unknown): number | null {
+  if (typeof raw === 'number' && Number.isInteger(raw) && raw > 0) return raw;
+  if (typeof raw === 'string' && /^\d+$/.test(raw)) return Number(raw);
+  return null;
+}
+
+export function createGitHubWebhookRouter(): Router {
+  const router = Router();
+
+  router.post(
+    '/webhook',
+    express.raw({ type: 'application/json', limit: '512kb' }),
+    async (req, res) => {
+      const sig = req.header('x-hub-signature-256');
+      const rawBody = Buffer.isBuffer(req.body) ? req.body : Buffer.from(JSON.stringify(req.body ?? {}));
+
+      if (!verifyGitHubWebhookSignature(rawBody, sig)) {
+        res.status(401).json({ error: 'Invalid or missing GitHub webhook signature.' });
+        return;
+      }
+
+      const event = sanitizePlainText(req.header('x-github-event'), 60);
+      let payload: Record<string, unknown> = {};
+      try {
+        payload = JSON.parse(rawBody.toString('utf8'));
+      } catch {
+        res.status(400).json({ error: 'Invalid webhook JSON body.' });
+        return;
+      }
+
+      const installationObj = payload.installation as { id?: number | string } | undefined;
+      const installationId = installationObj?.id ? String(installationObj.id) : null;
+      const repoObj = payload.repository as { full_name?: string } | undefined;
+      const repoFullName = repoObj?.full_name ? sanitizePlainText(repoObj.full_name, 200) : null;
+
+      if (installationId) {
+        const matchedInstallations = await db
+          .select()
+          .from(githubInstallations)
+          .where(
+            and(
+              eq(githubInstallations.installationId, installationId),
+              eq(githubInstallations.isDemo, false)
+            )
+          );
+
+        for (const inst of matchedInstallations) {
+          await db
+            .update(githubInstallations)
+            .set({ webhookVerifiedAt: new Date(), updatedAt: new Date() })
+            .where(eq(githubInstallations.id, inst.id));
+
+          await logAuditEvent({
+            orgId: inst.orgId,
+            actorEmail: 'github-webhook',
+            action: `webhook.${event || 'event'}`,
+            resourceType: 'github_installation',
+            resourceId: inst.id,
+            details: { repoFullName, verified: true },
+          });
+
+          if ((event === 'push' || event === 'pull_request') && repoFullName) {
+            const [repo] = await db
+              .select()
+              .from(repositories)
+              .where(
+                and(
+                  eq(repositories.orgId, inst.orgId),
+                  eq(repositories.fullName, repoFullName),
+                  eq(repositories.status, 'active')
+                )
+              )
+              .limit(1);
+
+            if (repo) {
+              // Queue scan record cleanly without blocking webhook response
+              await db.insert(scanJobs).values({
+                orgId: inst.orgId,
+                repositoryId: repo.id,
+                scanner: 'combined',
+                status: 'queued',
+                trigger: 'webhook',
+                isDemo: false,
+                summaryJson: JSON.stringify({ event, repoFullName }),
+              });
+            }
+          }
+        }
+      }
+
+      res.json({ received: true, event });
+    }
+  );
+
+  return router;
+}
+
+export function createSecurityApiRouter(): Router {
+  const router = Router();
+  router.use(express.json({ limit: '2mb' }));
+
+  // Auth / Current user profile + workspace memberships
+  router.get('/me', requireAuth, async (req: AuthRequest, res) => {
+    const authCtx = req.authContext!;
+    const memberships = await listUserMemberships(authCtx.userId);
+    const activeOrg =
+      memberships.find((m) => m.orgId === authCtx.activeOrgId) ?? memberships[0] ?? null;
+
+    if (activeOrg && activeOrg.orgId !== authCtx.activeOrgId) {
+      await db
+        .update(users)
+        .set({ activeOrgId: activeOrg.orgId, updatedAt: new Date() })
+        .where(eq(users.id, authCtx.userId));
+    }
+
+    const [userRow] = await db
+      .select()
+      .from(users)
+      .where(eq(users.id, authCtx.userId))
+      .limit(1);
+
+    res.json({
+      user: {
+        id: authCtx.userId,
+        uid: authCtx.uid,
+        email: authCtx.email,
+        displayName: userRow?.displayName || authCtx.displayName,
+        jobTitle: userRow?.jobTitle || 'Engineer',
+        activeOrgId: activeOrg?.orgId ?? null,
+      },
+      organisations: memberships,
+      activeOrganisation: activeOrg,
+      capabilities: {
+        aiConfigured: isAiProviderConfigured(),
+        githubApp: getGitHubAppConfig(),
+      },
+    });
+  });
+
+  // Update own profile
+  router.patch('/me', requireAuth, async (req: AuthRequest, res) => {
+    const displayName = sanitizePlainText(req.body?.displayName, 120);
+    const jobTitle = sanitizePlainText(req.body?.jobTitle, 80);
+
+    const [updated] = await db
+      .update(users)
+      .set({
+        ...(displayName ? { displayName } : {}),
+        ...(jobTitle ? { jobTitle } : {}),
+        updatedAt: new Date(),
+      })
+      .where(eq(users.id, req.authContext!.userId))
+      .returning();
+
+    res.json({ user: updated });
+  });
+
+  // Create company workspace during onboarding (or additional workspace)
+  router.post('/onboarding', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const companyName = sanitizePlainText(req.body?.companyName, 120);
+      const industry = sanitizePlainText(req.body?.industry, 80) || 'SaaS / Software';
+      const sizeBand = sanitizePlainText(req.body?.sizeBand, 40) || '11-50';
+      const seedDemo = Boolean(req.body?.seedDemo);
+
+      const org = await createWorkspaceForUser({
+        userId: req.authContext!.userId,
+        userEmail: req.authContext!.email,
+        companyName,
+        industry,
+        sizeBand,
+        seedDemo,
+      });
+
+      res.status(201).json({ organisation: org });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Failed to create workspace.' });
+    }
+  });
+
+  // Switch active company workspace
+  router.post('/orgs/switch', requireAuth, async (req: AuthRequest, res) => {
+    const targetOrgId = parseIntId(req.body?.orgId);
+    if (!targetOrgId) {
+      res.status(400).json({ error: 'Valid organisation ID is required.' });
+      return;
+    }
+
+    const memberships = await listUserMemberships(req.authContext!.userId);
+    if (!memberships.some((m) => m.orgId === targetOrgId)) {
+      res.status(403).json({ error: 'Forbidden: You are not a member of that workspace.' });
+      return;
+    }
+
+    await db
+      .update(users)
+      .set({ activeOrgId: targetOrgId, updatedAt: new Date() })
+      .where(eq(users.id, req.authContext!.userId));
+
+    res.json({ activeOrgId: targetOrgId });
+  });
+
+  // Dashboard Overview
+  router.get('/dashboard', requireAuth, requireOrgMembership, async (req: AuthRequest, res) => {
+    const scopeRaw = String(req.query.scope || 'all');
+    const scope: 'all' | 'real' | 'demo' =
+      scopeRaw === 'real' || scopeRaw === 'demo' ? scopeRaw : 'all';
+
+    const [overview, scanners] = await Promise.all([
+      getDashboardOverview(req.orgContext!.orgId, scope),
+      detectScannerBinaries(),
+    ]);
+
+    res.json({
+      ...overview,
+      scanners,
+      githubApp: getGitHubAppConfig(),
+      aiConfigured: isAiProviderConfigured(),
+    });
+  });
+
+  // Mark notifications read
+  router.post('/notifications/read-all', requireAuth, requireOrgMembership, async (req: AuthRequest, res) => {
+    await db
+      .update(notifications)
+      .set({ read: true })
+      .where(eq(notifications.orgId, req.orgContext!.orgId));
+    res.json({ ok: true });
+  });
+
+  // Repositories list
+  router.get('/repositories', requireAuth, requireOrgMembership, async (req: AuthRequest, res) => {
+    const repos = await listRepositoriesWithCounts(req.orgContext!.orgId);
+    res.json({
+      repositories: repos,
+      githubApp: getGitHubAppConfig(),
+    });
+  });
+
+  // Single repository detail
+  router.get('/repositories/:id', requireAuth, requireOrgMembership, async (req: AuthRequest, res) => {
+    const repoId = parseIntId(req.params.id);
+    if (!repoId) {
+      res.status(400).json({ error: 'Invalid repository ID.' });
+      return;
+    }
+
+    const [repo] = await db
+      .select()
+      .from(repositories)
+      .where(and(eq(repositories.id, repoId), eq(repositories.orgId, req.orgContext!.orgId)))
+      .limit(1);
+
+    if (!repo) {
+      res.status(404).json({ error: 'Repository not found.' });
+      return;
+    }
+
+    const [findings, scans] = await Promise.all([
+      listFindingsFiltered(req.orgContext!.orgId, { repositoryId: repo.id, pageSize: 100 }),
+      db
+        .select()
+        .from(scanJobs)
+        .where(and(eq(scanJobs.orgId, req.orgContext!.orgId), eq(scanJobs.repositoryId, repo.id)))
+        .orderBy(desc(scanJobs.createdAt))
+        .limit(20),
+    ]);
+
+    res.json({
+      repository: repo,
+      findings: findings.items,
+      scans,
+    });
+  });
+
+  // Update repository business/exposure metadata & recalculate priority scores
+  router.patch('/repositories/:id', requireAuth, requireOrgMembership, async (req: AuthRequest, res) => {
+    const repoId = parseIntId(req.params.id);
+    if (!repoId) {
+      res.status(400).json({ error: 'Invalid repository ID.' });
+      return;
+    }
+
+    const env = ['production', 'staging', 'internal'].includes(String(req.body?.environment))
+      ? String(req.body.environment)
+      : undefined;
+    const criticality = ['critical', 'high', 'medium', 'low'].includes(String(req.body?.businessCriticality))
+      ? String(req.body.businessCriticality)
+      : undefined;
+    const internetExposed =
+      typeof req.body?.internetExposed === 'boolean' ? req.body.internetExposed : undefined;
+
+    const [updated] = await db
+      .update(repositories)
+      .set({
+        ...(env ? { environment: env } : {}),
+        ...(criticality ? { businessCriticality: criticality } : {}),
+        ...(internetExposed !== undefined ? { internetExposed } : {}),
+        updatedAt: new Date(),
+      })
+      .where(and(eq(repositories.id, repoId), eq(repositories.orgId, req.orgContext!.orgId)))
+      .returning();
+
+    if (!updated) {
+      res.status(404).json({ error: 'Repository not found.' });
+      return;
+    }
+
+    await recomputeRepoFindingsPriority(req.orgContext!.orgId, repoId);
+    await logAuditEvent({
+      orgId: req.orgContext!.orgId,
+      actorUserId: req.authContext!.userId,
+      actorEmail: req.authContext!.email,
+      action: 'repository.updated',
+      resourceType: 'repository',
+      resourceId: repoId,
+      details: { environment: updated.environment, businessCriticality: updated.businessCriticality, internetExposed: updated.internetExposed },
+    });
+
+    res.json({ repository: updated });
+  });
+
+  // Connect a public GitHub repository URL or custom repo record cleanly (without pretending GitHub OAuth)
+  router.post('/repositories/connect-public', requireAuth, requireOrgMembership, async (req: AuthRequest, res) => {
+    const fullName = sanitizePlainText(req.body?.fullName, 160).replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$/i, '');
+    if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(fullName)) {
+      res.status(400).json({ error: 'Please provide a valid owner/repository name (e.g. vercel/next.js).' });
+      return;
+    }
+
+    const name = fullName.split('/')[1];
+    const defaultBranch = sanitizePlainText(req.body?.defaultBranch, 60) || 'main';
+    const environment = ['production', 'staging', 'internal'].includes(String(req.body?.environment))
+      ? String(req.body.environment)
+      : 'production';
+    const criticality = ['critical', 'high', 'medium', 'low'].includes(String(req.body?.businessCriticality))
+      ? String(req.body.businessCriticality)
+      : 'high';
+    const internetExposed = req.body?.internetExposed !== false;
+
+    const [repo] = await db
+      .insert(repositories)
+      .values({
+        orgId: req.orgContext!.orgId,
+        name,
+        fullName,
+        defaultBranch,
+        visibility: 'public',
+        environment,
+        businessCriticality: criticality,
+        internetExposed,
+        isDemo: false,
+        status: 'active',
+      })
+      .onConflictDoUpdate({
+        target: [repositories.orgId, repositories.fullName],
+        set: {
+          defaultBranch,
+          environment,
+          businessCriticality: criticality,
+          internetExposed,
+          status: 'active',
+          isDemo: false,
+          updatedAt: new Date(),
+        },
+      })
+      .returning();
+
+    await logAuditEvent({
+      orgId: req.orgContext!.orgId,
+      actorUserId: req.authContext!.userId,
+      actorEmail: req.authContext!.email,
+      action: 'repository.connected_public',
+      resourceType: 'repository',
+      resourceId: repo.id,
+      details: { fullName },
+    });
+
+    res.status(201).json({ repository: repo });
+  });
+
+  // Disconnect repository (revocable access)
+  router.delete('/repositories/:id', requireAuth, requireOrgMembership, requireOrgAdmin, async (req: AuthRequest, res) => {
+    const repoId = parseIntId(req.params.id);
+    if (!repoId) {
+      res.status(400).json({ error: 'Invalid repository ID.' });
+      return;
+    }
+
+    const [updated] = await db
+      .update(repositories)
+      .set({ status: 'disconnected', updatedAt: new Date() })
+      .where(and(eq(repositories.id, repoId), eq(repositories.orgId, req.orgContext!.orgId)))
+      .returning();
+
+    if (!updated) {
+      res.status(404).json({ error: 'Repository not found.' });
+      return;
+    }
+
+    await logAuditEvent({
+      orgId: req.orgContext!.orgId,
+      actorUserId: req.authContext!.userId,
+      actorEmail: req.authContext!.email,
+      action: 'repository.disconnected',
+      resourceType: 'repository',
+      resourceId: repoId,
+      details: { fullName: updated.fullName },
+    });
+
+    res.json({ ok: true });
+  });
+
+  // Trigger manual scan (Real Trivy+OSV OR Uploaded Trivy/OSV JSON OR Explicit Demonstration Scan)
+  router.post('/repositories/:id/scan', requireAuth, requireOrgMembership, async (req: AuthRequest, res) => {
+    const repoId = parseIntId(req.params.id);
+    if (!repoId) {
+      res.status(400).json({ error: 'Invalid repository ID.' });
+      return;
+    }
+
+    const mode = String(req.body?.mode || 'real');
+    if (mode === 'demo') {
+      const job = await executeDemoScanForRepo({
+        orgId: req.orgContext!.orgId,
+        repositoryId: repoId,
+        userId: req.authContext!.userId,
+        userEmail: req.authContext!.email,
+      });
+      res.json({ scanJob: job });
+      return;
+    }
+
+    const job = await triggerRealOrImportedScan({
+      orgId: req.orgContext!.orgId,
+      repositoryId: repoId,
+      userId: req.authContext!.userId,
+      userEmail: req.authContext!.email,
+      trigger: 'manual',
+      trivyJson: req.body?.trivyJson,
+      osvJson: req.body?.osvJson,
+    });
+
+    res.json({ scanJob: job });
+  });
+
+  // GitHub Integration & Demo Setup endpoints
+  router.get('/integrations/github', requireAuth, requireOrgMembership, async (req: AuthRequest, res) => {
+    const [installations, scanners] = await Promise.all([
+      db
+        .select()
+        .from(githubInstallations)
+        .where(eq(githubInstallations.orgId, req.orgContext!.orgId))
+        .orderBy(desc(githubInstallations.createdAt)),
+      detectScannerBinaries(),
+    ]);
+
+    res.json({
+      githubApp: getGitHubAppConfig(),
+      scanners,
+      installations,
+    });
+  });
+
+  router.post('/integrations/github/connect', requireAuth, requireOrgMembership, requireOrgAdmin, async (req: AuthRequest, res) => {
+    const installationId = sanitizePlainText(req.body?.installationId, 40);
+    if (!/^\d+$/.test(installationId)) {
+      res.status(400).json({ error: 'Valid numeric GitHub App Installation ID is required.' });
+      return;
+    }
+
+    try {
+      const result = await connectGitHubInstallationForOrg({
+        orgId: req.orgContext!.orgId,
+        installationId,
+        userId: req.authContext!.userId,
+        userEmail: req.authContext!.email,
+      });
+      res.status(201).json(result);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Could not connect GitHub installation.',
+      });
+    }
+  });
+
+  router.post('/integrations/github/disconnect/:id', requireAuth, requireOrgMembership, requireOrgAdmin, async (req: AuthRequest, res) => {
+    const instId = parseIntId(req.params.id);
+    if (!instId) {
+      res.status(400).json({ error: 'Invalid installation ID.' });
+      return;
+    }
+
+    const [inst] = await db
+      .update(githubInstallations)
+      .set({ status: 'disconnected', updatedAt: new Date() })
+      .where(and(eq(githubInstallations.id, instId), eq(githubInstallations.orgId, req.orgContext!.orgId)))
+      .returning();
+
+    if (!inst) {
+      res.status(404).json({ error: 'GitHub installation not found.' });
+      return;
+    }
+
+    await db
+      .update(repositories)
+      .set({ status: 'disconnected', updatedAt: new Date() })
+      .where(and(eq(repositories.installationId, instId), eq(repositories.orgId, req.orgContext!.orgId)));
+
+    await logAuditEvent({
+      orgId: req.orgContext!.orgId,
+      actorUserId: req.authContext!.userId,
+      actorEmail: req.authContext!.email,
+      action: 'github.installation_disconnected',
+      resourceType: 'github_installation',
+      resourceId: instId,
+      details: { accountLogin: inst.accountLogin },
+    });
+
+    res.json({ ok: true });
+  });
+
+  router.post('/integrations/demo/seed', requireAuth, requireOrgMembership, async (req: AuthRequest, res) => {
+    const result = await setupDemoWorkspace(
+      req.orgContext!.orgId,
+      req.authContext!.userId,
+      req.authContext!.email
+    );
+    res.json({ ok: true, ...result });
+  });
+
+  // Scans history
+  router.get('/scans', requireAuth, requireOrgMembership, async (req: AuthRequest, res) => {
+    const rows = await db
+      .select({
+        scan: scanJobs,
+        repoName: repositories.fullName,
+      })
+      .from(scanJobs)
+      .innerJoin(repositories, eq(scanJobs.repositoryId, repositories.id))
+      .where(eq(scanJobs.orgId, req.orgContext!.orgId))
+      .orderBy(desc(scanJobs.createdAt))
+      .limit(50);
+
+    res.json({
+      scans: rows.map((r) => ({
+        ...r.scan,
+        repoFullName: r.repoName,
+      })),
+    });
+  });
+
+  // Findings list & filters
+  router.get('/findings', requireAuth, requireOrgMembership, async (req: AuthRequest, res) => {
+    const demoFilterRaw = String(req.query.demo || 'all');
+    const demoFilter: 'all' | 'real' | 'demo' =
+      demoFilterRaw === 'real' || demoFilterRaw === 'demo' ? demoFilterRaw : 'all';
+
+    const result = await listFindingsFiltered(req.orgContext!.orgId, {
+      search: typeof req.query.search === 'string' ? req.query.search : undefined,
+      severity: typeof req.query.severity === 'string' ? req.query.severity : undefined,
+      status: typeof req.query.status === 'string' ? req.query.status : undefined,
+      repositoryId: parseIntId(req.query.repositoryId) ?? undefined,
+      findingType: typeof req.query.type === 'string' ? req.query.type : undefined,
+      demoFilter,
+      page: parseIntId(req.query.page) ?? 1,
+      pageSize: parseIntId(req.query.pageSize) ?? 25,
+    });
+
+    res.json(result);
+  });
+
+  // Finding detail
+  router.get('/findings/:id', requireAuth, requireOrgMembership, async (req: AuthRequest, res) => {
+    const findingId = parseIntId(req.params.id);
+    if (!findingId) {
+      res.status(400).json({ error: 'Invalid finding ID.' });
+      return;
+    }
+
+    const detail = await getFindingFullDetail(req.orgContext!.orgId, findingId);
+    if (!detail) {
+      res.status(404).json({ error: 'Security finding not found.' });
+      return;
+    }
+
+    res.json({ finding: detail });
+  });
+
+  // Assign finding + set due date
+  router.patch('/findings/:id/assign', requireAuth, requireOrgMembership, async (req: AuthRequest, res) => {
+    const findingId = parseIntId(req.params.id);
+    if (!findingId) {
+      res.status(400).json({ error: 'Invalid finding ID.' });
+      return;
+    }
+
+    const assigneeUserId = req.body?.assigneeUserId ? parseIntId(req.body.assigneeUserId) : null;
+    const dueDate = req.body?.dueDate ? sanitizePlainText(req.body.dueDate, 20) : null;
+    const note = sanitizePlainText(req.body?.note, 400);
+
+    if (assigneeUserId) {
+      const [member] = await db
+        .select()
+        .from(organisationMemberships)
+        .where(
+          and(
+            eq(organisationMemberships.orgId, req.orgContext!.orgId),
+            eq(organisationMemberships.userId, assigneeUserId),
+            eq(organisationMemberships.status, 'active')
+          )
+        )
+        .limit(1);
+
+      if (!member) {
+        res.status(400).json({ error: 'Assignee must be an active member of this organisation.' });
+        return;
+      }
+    }
+
+    const [updated] = await db
+      .update(securityFindings)
+      .set({
+        assigneeUserId,
+        ...(dueDate !== undefined ? { dueDate } : {}),
+        updatedAt: new Date(),
+      })
+      .where(and(eq(securityFindings.id, findingId), eq(securityFindings.orgId, req.orgContext!.orgId)))
+      .returning();
+
+    if (!updated) {
+      res.status(404).json({ error: 'Finding not found.' });
+      return;
+    }
+
+    if (assigneeUserId) {
+      await db.insert(findingAssignments).values({
+        orgId: req.orgContext!.orgId,
+        findingId,
+        assigneeUserId,
+        assignedByUserId: req.authContext!.userId,
+        dueDate,
+        note,
+      });
+    }
+
+    await logAuditEvent({
+      orgId: req.orgContext!.orgId,
+      actorUserId: req.authContext!.userId,
+      actorEmail: req.authContext!.email,
+      action: 'finding.assigned',
+      resourceType: 'security_finding',
+      resourceId: findingId,
+      details: { assigneeUserId, dueDate },
+    });
+
+    res.json({ finding: updated });
+  });
+
+  // Update finding status
+  router.patch('/findings/:id/status', requireAuth, requireOrgMembership, async (req: AuthRequest, res) => {
+    const findingId = parseIntId(req.params.id);
+    if (!findingId) {
+      res.status(400).json({ error: 'Invalid finding ID.' });
+      return;
+    }
+
+    const status = String(req.body?.status || '');
+    if (!['open', 'in_progress', 'resolved', 'accepted_risk'].includes(status)) {
+      res.status(400).json({ error: 'Invalid status value.' });
+      return;
+    }
+
+    const [updated] = await db
+      .update(securityFindings)
+      .set({
+        status,
+        resolvedAt: status === 'resolved' ? new Date() : null,
+        updatedAt: new Date(),
+      })
+      .where(and(eq(securityFindings.id, findingId), eq(securityFindings.orgId, req.orgContext!.orgId)))
+      .returning();
+
+    if (!updated) {
+      res.status(404).json({ error: 'Finding not found.' });
+      return;
+    }
+
+    await logAuditEvent({
+      orgId: req.orgContext!.orgId,
+      actorUserId: req.authContext!.userId,
+      actorEmail: req.authContext!.email,
+      action: 'finding.status_changed',
+      resourceType: 'security_finding',
+      resourceId: findingId,
+      details: { status },
+    });
+
+    res.json({ finding: updated });
+  });
+
+  // Accept risk with documented reason and approval
+  router.post('/findings/:id/accept-risk', requireAuth, requireOrgMembership, requireOrgAdmin, async (req: AuthRequest, res) => {
+    const findingId = parseIntId(req.params.id);
+    if (!findingId) {
+      res.status(400).json({ error: 'Invalid finding ID.' });
+      return;
+    }
+
+    const reason = sanitizePlainText(req.body?.reason, 800);
+    const expiresAt = sanitizePlainText(req.body?.expiresAt, 20) || null;
+    if (!reason || reason.length < 10) {
+      res.status(400).json({ error: 'Please document a business justification (at least 10 characters).' });
+      return;
+    }
+
+    const [finding] = await db
+      .select()
+      .from(securityFindings)
+      .where(and(eq(securityFindings.id, findingId), eq(securityFindings.orgId, req.orgContext!.orgId)))
+      .limit(1);
+
+    if (!finding) {
+      res.status(404).json({ error: 'Finding not found.' });
+      return;
+    }
+
+    const [record] = await db
+      .insert(acceptedRisks)
+      .values({
+        orgId: req.orgContext!.orgId,
+        findingId,
+        reason,
+        approvedByUserId: req.authContext!.userId,
+        approvedByEmail: req.authContext!.email,
+        expiresAt,
+      })
+      .returning();
+
+    const [updated] = await db
+      .update(securityFindings)
+      .set({ status: 'accepted_risk', updatedAt: new Date() })
+      .where(and(eq(securityFindings.id, findingId), eq(securityFindings.orgId, req.orgContext!.orgId)))
+      .returning();
+
+    await logAuditEvent({
+      orgId: req.orgContext!.orgId,
+      actorUserId: req.authContext!.userId,
+      actorEmail: req.authContext!.email,
+      action: 'finding.risk_accepted',
+      resourceType: 'security_finding',
+      resourceId: findingId,
+      details: { reason: redactSecrets(reason, 180), expiresAt },
+    });
+
+    res.status(201).json({ acceptedRisk: record, finding: updated });
+  });
+
+  // Add comment to finding
+  router.post('/findings/:id/comments', requireAuth, requireOrgMembership, async (req: AuthRequest, res) => {
+    const findingId = parseIntId(req.params.id);
+    if (!findingId) {
+      res.status(400).json({ error: 'Invalid finding ID.' });
+      return;
+    }
+
+    const body = redactSecrets(sanitizePlainText(req.body?.body, 1500));
+    if (!body) {
+      res.status(400).json({ error: 'Comment text cannot be empty.' });
+      return;
+    }
+
+    const [finding] = await db
+      .select({ id: securityFindings.id })
+      .from(securityFindings)
+      .where(and(eq(securityFindings.id, findingId), eq(securityFindings.orgId, req.orgContext!.orgId)))
+      .limit(1);
+
+    if (!finding) {
+      res.status(404).json({ error: 'Finding not found.' });
+      return;
+    }
+
+    const [comment] = await db
+      .insert(findingComments)
+      .values({
+        orgId: req.orgContext!.orgId,
+        findingId,
+        authorUserId: req.authContext!.userId,
+        authorEmail: req.authContext!.email,
+        body,
+      })
+      .returning();
+
+    await logAuditEvent({
+      orgId: req.orgContext!.orgId,
+      actorUserId: req.authContext!.userId,
+      actorEmail: req.authContext!.email,
+      action: 'finding.comment_added',
+      resourceType: 'security_finding',
+      resourceId: findingId,
+    });
+
+    res.status(201).json({ comment });
+  });
+
+  // AI Security Assistant
+  router.post('/assistant', requireAuth, requireOrgMembership, async (req: AuthRequest, res) => {
+    const question = sanitizePlainText(req.body?.question, 1200);
+    const findingId = parseIntId(req.body?.findingId);
+    if (!question || question.length < 3) {
+      res.status(400).json({ error: 'Please enter a clear security question (at least 3 characters).' });
+      return;
+    }
+
+    const orgId = req.orgContext!.orgId;
+    const overview = await getDashboardOverview(orgId, 'all');
+    const findingDetail = findingId ? await getFindingFullDetail(orgId, findingId) : null;
+
+    if (findingId && !findingDetail) {
+      res.status(404).json({ error: 'Selected finding was not found in your organisation.' });
+      return;
+    }
+
+    const relatedList = await listFindingsFiltered(orgId, { page: 1, pageSize: 12 });
+
+    try {
+      const answer = await askSecurityAssistant({
+        question,
+        primaryFinding: findingDetail
+          ? {
+              findingCode: findingDetail.findingCode,
+              title: findingDetail.title,
+              severity: findingDetail.severity,
+              findingType: findingDetail.findingType,
+              sourceScanner: findingDetail.sourceScanner,
+              repositoryName: findingDetail.repository.fullName,
+              environment: findingDetail.repository.environment,
+              cveId: findingDetail.cveId,
+              advisoryUrl: findingDetail.advisoryUrl,
+              packageOrFile: findingDetail.packageOrFile,
+              installedVersion: findingDetail.installedVersion,
+              fixedVersion: findingDetail.fixedVersion,
+              description: findingDetail.description,
+              redactedEvidence: findingDetail.redactedEvidence,
+              remediation: findingDetail.remediation,
+              status: findingDetail.status,
+              priorityBucket: findingDetail.priorityBucket,
+              priorityAction: findingDetail.priorityAction,
+              lastDetectedAt: findingDetail.lastDetectedAt.toISOString(),
+              isDemo: findingDetail.isDemo,
+            }
+          : null,
+        relatedFindings: relatedList.items.map((f) => ({
+          findingCode: f.findingCode,
+          repositoryName: f.repoFullName,
+          title: f.title,
+          severity: f.severity,
+          packageOrFile: f.packageOrFile,
+        })),
+        orgSummary: {
+          totalActiveFindings: overview.counts.unresolvedCount,
+          criticalCount: overview.counts.critical,
+          highCount: overview.counts.high,
+          repositoryCount: overview.counts.connectedRepos,
+        },
+      });
+
+      await logAuditEvent({
+        orgId,
+        actorUserId: req.authContext!.userId,
+        actorEmail: req.authContext!.email,
+        action: 'assistant.queried',
+        resourceType: findingDetail ? 'security_finding' : 'organisation',
+        resourceId: findingDetail ? findingDetail.id : orgId,
+      });
+
+      res.json({
+        response: answer,
+        groundedOnFinding: findingDetail
+          ? {
+              id: findingDetail.id,
+              findingCode: findingDetail.findingCode,
+              title: findingDetail.title,
+              isDemo: findingDetail.isDemo,
+            }
+          : null,
+      });
+    } catch (err) {
+      if (err instanceof AiUnavailableError) {
+        res.status(503).json({ error: err.message });
+        return;
+      }
+      res.status(500).json({ error: 'Unable to process AI assistant request.' });
+    }
+  });
+
+  // Security Reports
+  router.get('/reports', requireAuth, requireOrgMembership, async (req: AuthRequest, res) => {
+    const rows = await db
+      .select()
+      .from(reports)
+      .where(eq(reports.orgId, req.orgContext!.orgId))
+      .orderBy(desc(reports.createdAt))
+      .limit(30);
+    res.json({ reports: rows });
+  });
+
+  router.post('/reports', requireAuth, requireOrgMembership, async (req: AuthRequest, res) => {
+    const title = sanitizePlainText(req.body?.title, 160) || 'Security Posture Report';
+    const reportType = ['executive', 'compliance', 'technical'].includes(String(req.body?.reportType))
+      ? (String(req.body.reportType) as 'executive' | 'compliance' | 'technical')
+      : 'executive';
+    const includeDemo = req.body?.includeDemo !== false;
+
+    const saved = await buildAndSaveReport({
+      orgId: req.orgContext!.orgId,
+      title,
+      reportType,
+      includeDemo,
+      userId: req.authContext!.userId,
+      userEmail: req.authContext!.email,
+    });
+
+    res.status(201).json({ report: saved });
+  });
+
+  // Team & RBAC management
+  router.get('/team', requireAuth, requireOrgMembership, async (req: AuthRequest, res) => {
+    const rows = await db
+      .select({
+        membershipId: organisationMemberships.id,
+        userId: organisationMemberships.userId,
+        invitedEmail: organisationMemberships.invitedEmail,
+        role: organisationMemberships.role,
+        status: organisationMemberships.status,
+        createdAt: organisationMemberships.createdAt,
+        displayName: users.displayName,
+        jobTitle: users.jobTitle,
+      })
+      .from(organisationMemberships)
+      .leftJoin(users, eq(organisationMemberships.userId, users.id))
+      .where(eq(organisationMemberships.orgId, req.orgContext!.orgId))
+      .orderBy(organisationMemberships.id);
+
+    res.json({ members: rows });
+  });
+
+  router.post('/team/invite', requireAuth, requireOrgMembership, requireOrgAdmin, async (req: AuthRequest, res) => {
+    const email = sanitizePlainText(req.body?.email, 160).toLowerCase();
+    const role = req.body?.role === 'admin' ? 'admin' : 'developer';
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      res.status(400).json({ error: 'Please provide a valid work email address.' });
+      return;
+    }
+
+    const [existingUser] = await db
+      .select()
+      .from(users)
+      .where(eq(users.email, email))
+      .limit(1);
+
+    const [membership] = await db
+      .insert(organisationMemberships)
+      .values({
+        orgId: req.orgContext!.orgId,
+        userId: existingUser?.id ?? null,
+        invitedEmail: email,
+        role,
+        status: existingUser ? 'active' : 'invited',
+      })
+      .onConflictDoUpdate({
+        target: [organisationMemberships.orgId, organisationMemberships.invitedEmail],
+        set: {
+          role,
+          ...(existingUser ? { userId: existingUser.id, status: 'active' } : {}),
+          updatedAt: new Date(),
+        },
+      })
+      .returning();
+
+    await logAuditEvent({
+      orgId: req.orgContext!.orgId,
+      actorUserId: req.authContext!.userId,
+      actorEmail: req.authContext!.email,
+      action: 'team.member_invited',
+      resourceType: 'organisation_membership',
+      resourceId: membership.id,
+      details: { email, role },
+    });
+
+    res.status(201).json({ member: membership });
+  });
+
+  router.patch('/team/:membershipId', requireAuth, requireOrgMembership, requireOrgAdmin, async (req: AuthRequest, res) => {
+    const membershipId = parseIntId(req.params.membershipId);
+    if (!membershipId) {
+      res.status(400).json({ error: 'Invalid membership ID.' });
+      return;
+    }
+
+    const role = req.body?.role === 'admin' ? 'admin' : 'developer';
+    const [updated] = await db
+      .update(organisationMemberships)
+      .set({ role, updatedAt: new Date() })
+      .where(
+        and(
+          eq(organisationMemberships.id, membershipId),
+          eq(organisationMemberships.orgId, req.orgContext!.orgId)
+        )
+      )
+      .returning();
+
+    if (!updated) {
+      res.status(404).json({ error: 'Team member not found.' });
+      return;
+    }
+
+    await logAuditEvent({
+      orgId: req.orgContext!.orgId,
+      actorUserId: req.authContext!.userId,
+      actorEmail: req.authContext!.email,
+      action: 'team.role_updated',
+      resourceType: 'organisation_membership',
+      resourceId: membershipId,
+      details: { role },
+    });
+
+    res.json({ member: updated });
+  });
+
+  // Audit logs
+  router.get('/audit-logs', requireAuth, requireOrgMembership, async (req: AuthRequest, res) => {
+    const logs = await db
+      .select()
+      .from(auditLogs)
+      .where(eq(auditLogs.orgId, req.orgContext!.orgId))
+      .orderBy(desc(auditLogs.createdAt))
+      .limit(100);
+    res.json({ logs });
+  });
+
+  // Organisation settings
+  router.get('/org', requireAuth, requireOrgMembership, async (req: AuthRequest, res) => {
+    const [org] = await db
+      .select()
+      .from(organisations)
+      .where(eq(organisations.id, req.orgContext!.orgId))
+      .limit(1);
+    res.json({ organisation: org });
+  });
+
+  router.patch('/org', requireAuth, requireOrgMembership, requireOrgAdmin, async (req: AuthRequest, res) => {
+    const name = sanitizePlainText(req.body?.name, 120);
+    const industry = sanitizePlainText(req.body?.industry, 80);
+    const sizeBand = sanitizePlainText(req.body?.sizeBand, 40);
+    const settingsObj = req.body?.settings && typeof req.body.settings === 'object' ? req.body.settings : null;
+
+    const [updated] = await db
+      .update(organisations)
+      .set({
+        ...(name ? { name } : {}),
+        ...(industry ? { industry } : {}),
+        ...(sizeBand ? { sizeBand } : {}),
+        ...(settingsObj ? { settingsJson: JSON.stringify(settingsObj).slice(0, 2000) } : {}),
+        updatedAt: new Date(),
+      })
+      .where(eq(organisations.id, req.orgContext!.orgId))
+      .returning();
+
+    await logAuditEvent({
+      orgId: req.orgContext!.orgId,
+      actorUserId: req.authContext!.userId,
+      actorEmail: req.authContext!.email,
+      action: 'organisation.updated',
+      resourceType: 'organisation',
+      resourceId: req.orgContext!.orgId,
+    });
+
+    res.json({ organisation: updated });
+  });
+
+  return router;
+}

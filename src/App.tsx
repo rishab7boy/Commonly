@@ -2,7 +2,9 @@ import { useCallback, useEffect, useState } from 'react';
 import { CartoonClickBurst } from './components/CartoonEffects';
 import { CommandPalette } from './components/CommandPalette';
 import { Layout } from './components/Layout';
+import { SecurityLayout } from './components/security/SecurityLayout';
 import { ToastContainer, useToasts } from './components/Toast';
+import { SecurityAuthProvider, useSecurityAuth } from './contexts/SecurityAuthContext';
 import { CalculatorsPage } from './pages/CalculatorsPage';
 import { DocumentsPage } from './pages/DocumentsPage';
 import { EverydayHelpPage } from './pages/EverydayHelpPage';
@@ -13,10 +15,23 @@ import { IntroVideoPage } from './pages/IntroVideoPage';
 import { ResultsPage } from './pages/ResultsPage';
 import { ToolsPage } from './pages/ToolsPage';
 import { WorkspacePage } from './pages/WorkspacePage';
+import { AiAssistantPage } from './pages/security/AiAssistantPage';
+import { AuthPage } from './pages/security/AuthPage';
+import { FindingDetailPage } from './pages/security/FindingDetailPage';
+import { FindingsPage } from './pages/security/FindingsPage';
+import { IntegrationsPage } from './pages/security/IntegrationsPage';
+import { OnboardingPage } from './pages/security/OnboardingPage';
+import { OrgSettingsPage } from './pages/security/OrgSettingsPage';
+import { ReportsPage } from './pages/security/ReportsPage';
+import { RepositoriesPage } from './pages/security/RepositoriesPage';
+import { RepositoryDetailPage } from './pages/security/RepositoryDetailPage';
+import { ScanHistoryPage } from './pages/security/ScanHistoryPage';
+import { SecurityDashboardPage } from './pages/security/SecurityDashboardPage';
+import { TeamPage } from './pages/security/TeamPage';
 import { localRouteProblem, resolveProblem } from './utils/problemRouter';
 import type { AppRoute, Language, ProblemFinderResponse, SearchMode } from './types/commonly';
 
-const VALID_ROUTES = new Set<AppRoute>([
+const STATIC_ROUTES = new Set<string>([
   '/',
   '/home',
   '/intro',
@@ -31,26 +46,46 @@ const VALID_ROUTES = new Set<AppRoute>([
   '/privacy',
   '/terms',
   '/contact',
+  '/auth',
+  '/onboarding',
+  '/security',
+  '/security/repositories',
+  '/security/findings',
+  '/security/assistant',
+  '/security/scans',
+  '/security/reports',
+  '/security/team',
+  '/security/integrations',
+  '/security/settings',
 ]);
+
+function isValidAppRoute(path: string): path is AppRoute {
+  if (STATIC_ROUTES.has(path)) return true;
+  if (/^\/security\/repositories\/\d+$/.test(path)) return true;
+  if (/^\/security\/findings\/\d+$/.test(path)) return true;
+  return false;
+}
 
 function parseHashRoute(): AppRoute {
   const rawHash = window.location.hash.replace(/^#/, '');
   if (rawHash) {
-    const cleanPath = rawHash.split('?')[0] as AppRoute;
-    if (VALID_ROUTES.has(cleanPath)) return cleanPath;
+    const cleanPath = rawHash.split('?')[0];
+    if (isValidAppRoute(cleanPath)) return cleanPath;
   }
-  const pathname = window.location.pathname as AppRoute;
-  if (VALID_ROUTES.has(pathname)) return pathname;
+  const pathname = window.location.pathname;
+  if (isValidAppRoute(pathname)) return pathname;
   return '/';
 }
 
-export default function App() {
+function AppInner() {
   const [route, setRoute] = useState<AppRoute>(parseHashRoute);
   const [activeTab, setActiveTab] = useState<string | undefined>(undefined);
   const [toolPrefill, setToolPrefill] = useState<Record<string, string> | undefined>(undefined);
+  const [assistantFindingId, setAssistantFindingId] = useState<number | undefined>(undefined);
   const [commandOpen, setCommandOpen] = useState(false);
 
   const { toasts, pushToast, dismissToast } = useToasts();
+  const { firebaseUser, authLoading, profileLoading, activeOrg } = useSecurityAuth();
 
   const [language, setLanguage] = useState<Language>(() => {
     try {
@@ -79,7 +114,7 @@ export default function App() {
     try {
       localStorage.setItem('commonly_theme', theme);
     } catch {
-      // ignore storage errors
+      // ignore
     }
   }, [theme]);
 
@@ -88,15 +123,12 @@ export default function App() {
     try {
       localStorage.setItem('commonly_lang', language);
     } catch {
-      // ignore storage errors
+      // ignore
     }
   }, [language]);
 
-  // Hash-based routing listener so static hosts never 404
   useEffect(() => {
-    const syncRoute = () => {
-      setRoute(parseHashRoute());
-    };
+    const syncRoute = () => setRoute(parseHashRoute());
     window.addEventListener('hashchange', syncRoute);
     window.addEventListener('popstate', syncRoute);
     return () => {
@@ -105,7 +137,6 @@ export default function App() {
     };
   }, []);
 
-  // Global Ctrl+K / Cmd+K shortcut for Command Palette
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
@@ -131,6 +162,13 @@ export default function App() {
     []
   );
 
+  // Redirect signed-in user visiting /auth automatically
+  useEffect(() => {
+    if (route === '/auth' && !authLoading && !profileLoading && firebaseUser) {
+      navigate(activeOrg ? '/security' : '/onboarding');
+    }
+  }, [activeOrg, authLoading, firebaseUser, navigate, profileLoading, route]);
+
   const handleSearchProblem = async (query: string, mode: SearchMode = 'auto') => {
     const trimmed = query.trim();
     if (!trimmed) {
@@ -142,14 +180,12 @@ export default function App() {
     setLastQuery(trimmed);
 
     const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
-    const minDelayMs = reducedMotion ? 0 : 600;
+    const minDelayMs = reducedMotion ? 0 : 500;
 
     try {
       const [resolved] = await Promise.all([
         resolveProblem(trimmed, mode),
-        new Promise<void>((resolve) => {
-          window.setTimeout(resolve, minDelayMs);
-        }),
+        new Promise<void>((resolve) => window.setTimeout(resolve, minDelayMs)),
       ]);
       setFinderResult(resolved);
       navigate('/results');
@@ -163,10 +199,9 @@ export default function App() {
       setFinderResult({
         ...fallback,
         aiUnavailable: true,
-        note: 'Using instant browser routing (AI upgrade unavailable).',
+        note: 'Using instant browser routing.',
       });
       navigate('/results');
-      pushToast('Switched to instant browser routing.', 'info');
     } finally {
       setIsSearching(false);
     }
@@ -176,6 +211,116 @@ export default function App() {
     return (
       <>
         <IntroVideoPage onOpenWebsite={() => navigate('/')} />
+        <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+      </>
+    );
+  }
+
+  if (route === '/auth') {
+    return (
+      <>
+        <AuthPage onNavigate={(r) => navigate(r)} onToast={pushToast} />
+        <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+      </>
+    );
+  }
+
+  if (route === '/onboarding') {
+    if (!authLoading && !firebaseUser) {
+      return (
+        <>
+          <AuthPage onNavigate={(r) => navigate(r)} onToast={pushToast} />
+          <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+        </>
+      );
+    }
+    return (
+      <>
+        <OnboardingPage onNavigate={(r) => navigate(r)} onToast={pushToast} />
+        <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+      </>
+    );
+  }
+
+  // Protected Security Workspace routes (/security*)
+  if (route === '/security' || route.startsWith('/security/')) {
+    if (authLoading || (firebaseUser && profileLoading && !activeOrg)) {
+      return (
+        <div className="min-h-screen flex items-center justify-center bg-[#FAFAFA] dark:bg-[#090D16]">
+          <p className="text-sm font-medium text-neutral-600 dark:text-neutral-300">
+            Loading Commonly Security workspace...
+          </p>
+        </div>
+      );
+    }
+
+    if (!firebaseUser) {
+      return (
+        <>
+          <AuthPage onNavigate={(r) => navigate(r)} onToast={pushToast} />
+          <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+        </>
+      );
+    }
+
+    if (!activeOrg) {
+      return (
+        <>
+          <OnboardingPage onNavigate={(r) => navigate(r)} onToast={pushToast} />
+          <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+        </>
+      );
+    }
+
+    const repoMatch = route.match(/^\/security\/repositories\/(\d+)$/);
+    const findingMatch = route.match(/^\/security\/findings\/(\d+)$/);
+
+    return (
+      <>
+        <SecurityLayout
+          currentRoute={route}
+          onNavigate={(r) => navigate(r)}
+          theme={theme}
+          onToggleTheme={() => setTheme((prev) => (prev === 'light' ? 'dark' : 'light'))}
+        >
+          {route === '/security' && <SecurityDashboardPage onNavigate={(r) => navigate(r)} />}
+          {route === '/security/repositories' && (
+            <RepositoriesPage onNavigate={(r) => navigate(r)} onToast={pushToast} />
+          )}
+          {repoMatch && (
+            <RepositoryDetailPage
+              repoId={repoMatch[1]}
+              onNavigate={(r) => navigate(r)}
+              onToast={pushToast}
+            />
+          )}
+          {route === '/security/findings' && <FindingsPage onNavigate={(r) => navigate(r)} />}
+          {findingMatch && (
+            <FindingDetailPage
+              findingId={findingMatch[1]}
+              onNavigate={(r) => navigate(r)}
+              onAskAssistant={(fId) => {
+                setAssistantFindingId(fId);
+                navigate('/security/assistant');
+              }}
+              onToast={pushToast}
+            />
+          )}
+          {route === '/security/assistant' && (
+            <AiAssistantPage initialFindingId={assistantFindingId} onToast={pushToast} />
+          )}
+          {route === '/security/scans' && <ScanHistoryPage onNavigate={(r) => navigate(r)} />}
+          {route === '/security/reports' && <ReportsPage onToast={pushToast} />}
+          {route === '/security/team' && <TeamPage onToast={pushToast} />}
+          {route === '/security/integrations' && <IntegrationsPage onToast={pushToast} />}
+          {route === '/security/settings' && <OrgSettingsPage onToast={pushToast} />}
+        </SecurityLayout>
+
+        <CommandPalette
+          open={commandOpen}
+          onClose={() => setCommandOpen(false)}
+          onJump={(r, tab) => navigate(r, tab)}
+        />
         <ToastContainer toasts={toasts} onDismiss={dismissToast} />
       </>
     );
@@ -252,5 +397,13 @@ export default function App() {
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
       <CartoonClickBurst />
     </>
+  );
+}
+
+export default function App() {
+  return (
+    <SecurityAuthProvider>
+      <AppInner />
+    </SecurityAuthProvider>
   );
 }

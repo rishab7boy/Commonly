@@ -8,11 +8,12 @@ import {
   Trash2,
   Wand2,
 } from 'lucide-react';
+import { getApiUrl } from '../lib/apiBase';
 import { downloadBytes, generateA4TextPdf, UnsupportedCharacterError } from '../utils/pdfExport';
 
 async function runCompanyDraft(task: string, fallbackDraft: string): Promise<string> {
   try {
-    const res = await fetch('/api/company-draft', {
+    const res = await fetch(getApiUrl('/api/company-draft'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ task, input: fallbackDraft }),

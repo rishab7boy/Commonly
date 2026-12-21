@@ -16,6 +16,7 @@ import {
   type ConfirmationResult,
 } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
+import { getApiUrl } from './apiBase';
 
 const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 export const auth = getAuth(app);
@@ -304,5 +305,5 @@ export async function authFetch(
   if (typeof init.body === 'string' && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
-  return fetch(input, { ...init, headers });
+  return fetch(getApiUrl(input), { ...init, headers });
 }

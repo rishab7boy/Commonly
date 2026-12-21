@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { ArrowRight, Bot, Loader2, RotateCcw, Send, Sparkles, X } from 'lucide-react';
+import { getApiUrl } from '../lib/apiBase';
 import type { AppRoute } from '../types/commonly';
 
 interface SuggestedAction {
@@ -78,7 +79,7 @@ export function AiAssistantWidget({ currentRoute, onNavigate }: AiAssistantWidge
 
     setSending(true);
     try {
-      const res = await fetch('/api/assistant/chat', {
+      const res = await fetch(getApiUrl('/api/assistant/chat'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

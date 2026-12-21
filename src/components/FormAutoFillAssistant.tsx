@@ -11,6 +11,7 @@ import {
   UserCheck,
   Wand2,
 } from 'lucide-react';
+import { getApiUrl } from '../lib/apiBase';
 import { downloadBytes, generateA4TextPdf, UnsupportedCharacterError } from '../utils/pdfExport';
 
 const PROFILE_STORAGE_KEY = 'commonly_autofill_profile_v1';
@@ -189,7 +190,7 @@ export function FormAutoFillAssistant() {
     setError(null);
     setIsFilling(true);
     try {
-      const response = await fetch('/api/auto-fill-form', {
+      const response = await fetch(getApiUrl('/api/auto-fill-form'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ fields: fieldList, profile, goalNote }),

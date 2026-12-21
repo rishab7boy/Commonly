@@ -1,3 +1,4 @@
+import { getApiUrl } from '../lib/apiBase';
 import type {
   AppRoute,
   ProblemFinderResponse,
@@ -995,11 +996,7 @@ export async function resolveProblem(
   searchMode: SearchMode = 'auto'
 ): Promise<ProblemFinderResponse> {
   const localResult = localRouteProblem(rawQuery, searchMode);
-  const apiBase = (import.meta.env.VITE_AI_API_BASE as string | undefined)?.replace(/\/$/, '') ?? '';
-
-  // Skip remote AI call if we already have an exact local match inside a dedicated calculator/tool query
-  // unless running in Auto mode — still try AI only if endpoint exists and respond within 6s.
-  const endpoint = `${apiBase}/api/problem-finder`;
+  const endpoint = getApiUrl('/api/problem-finder');
   const controller = new AbortController();
   const timeoutId = globalThis.setTimeout(() => controller.abort(), 16000);
 

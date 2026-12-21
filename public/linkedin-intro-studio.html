@@ -231,9 +231,9 @@
           <h2 class="sec-title">LinkedIn Spec Check</h2>
           <ul class="spec-list">
             <li><span>Container</span><strong>MP4 (Fast Start)</strong></li>
-            <li><span>Video Codec</span><strong>H.264 / 30 fps</strong></li>
+            <li><span>Video Codec</span><strong>H.264 Main / 30 fps</strong></li>
             <li><span>Audio Codec</span><strong>AAC Stereo / 48 kHz</strong></li>
-            <li><span>Bitrate</span><strong>12 Mbps (Zero Blur)</strong></li>
+            <li><span>Bitrate</span><strong>4.5 Mbps (Smooth, Zero Lag)</strong></li>
             <li><span>Duration</span><strong>14s (Optimal Hook)</strong></li>
           </ul>
         </div>
@@ -1024,11 +1024,12 @@
         try {
           const { Muxer, ArrayBufferTarget } = await import('https://cdn.jsdelivr.net/npm/mp4-muxer@5.2.2/+esm');
           const fps = 30, totalFrames = DURATION * fps, fd = Math.round(1e6 / fps);
+          const targetBitrate = 4_500_000;
           let vCfg = null;
-          for (const codec of ['avc1.64002a', 'avc1.4d002a', 'avc1.42001f']) {
+          for (const codec of ['avc1.4d002a', 'avc1.42001f', 'avc1.64002a']) {
             try {
-              const sup = await VideoEncoder.isConfigSupported({ codec, width: w, height: h, bitrate: 12_000_000, framerate: fps });
-              if (sup.supported) { vCfg = sup.config || { codec, width: w, height: h, bitrate: 12_000_000, framerate: fps }; break; }
+              const sup = await VideoEncoder.isConfigSupported({ codec, width: w, height: h, bitrate: targetBitrate, framerate: fps });
+              if (sup.supported) { vCfg = sup.config || { codec, width: w, height: h, bitrate: targetBitrate, framerate: fps }; break; }
             } catch {}
           }
           if (!vCfg) throw new Error('no h264');
@@ -1058,9 +1059,9 @@
             if (abortFlag) { ve.close(); ae?.close(); exporting = false; document.getElementById('progWrap').classList.remove('show'); return; }
             drawFrame(octx, w, h, i / fps, theme);
             const vf = new VideoFrame(oc, { timestamp: i * fd, duration: fd });
-            ve.encode(vf, { keyFrame: i % (fps * 2) === 0 }); vf.close();
+            ve.encode(vf, { keyFrame: i % fps === 0 }); vf.close();
             if (ve.encodeQueueSize > 6 || i % 6 === 0) await new Promise((res) => setTimeout(res, 0));
-            if (i % 4 === 0 || i === totalFrames - 1) setProg(Math.round(((i + 1) / totalFrames) * (ae ? 86 : 96)), `LinkedIn MP4 (H.264) · Frame ${i + 1}/${totalFrames}`);
+            if (i % 4 === 0 || i === totalFrames - 1) setProg(Math.round(((i + 1) / totalFrames) * (ae ? 86 : 96)), `Smooth MP4 (H.264) · Frame ${i + 1}/${totalFrames}`);
           }
           await ve.flush(); ve.close();
           if (ae && audioBuffer) {
@@ -1078,7 +1079,7 @@
             await ae.flush(); ae.close();
           }
           muxer.finalize();
-          showResult(new Blob([target.buffer], { type: 'video/mp4' }), 'mp4', 'LinkedIn MP4 (H.264 12 Mbps)');
+          showResult(new Blob([target.buffer], { type: 'video/mp4' }), 'mp4', 'Smooth MP4 (H.264 Main · 4.5 Mbps · 1s keyframes)');
           return;
         } catch (err) { console.warn('WebCodecs MP4 fallback:', err); }
       }
@@ -1086,8 +1087,8 @@
       const oc = document.createElement('canvas'); oc.width = w; oc.height = h;
       const octx = oc.getContext('2d'); drawFrame(octx, w, h, 0, theme);
       const list = wantFmt === 'mp4'
-        ? ['video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm']
-        : ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
+        ? ['video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp8,opus', 'video/webm']
+        : ['video/webm;codecs=vp8,opus', 'video/webm;codecs=vp9,opus', 'video/webm'];
       const mime = list.find((m) => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(m)) || '';
       const ext = mime.startsWith('video/mp4') ? 'mp4' : 'webm';
       const stream = oc.captureStream(30);
@@ -1102,22 +1103,26 @@
         } catch {}
       }
       const chunks = [];
-      const rec = new MediaRecorder(stream, mime ? { mimeType: mime, videoBitsPerSecond: 12_000_000 } : { videoBitsPerSecond: 12_000_000 });
+      const rec = new MediaRecorder(stream, mime ? { mimeType: mime, videoBitsPerSecond: 4_500_000 } : { videoBitsPerSecond: 4_500_000 });
       rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
       rec.onstop = () => {
         try { as2?.stop(); } catch {} ac2?.close().catch(() => {}); stream.getTracks().forEach((tr) => tr.stop());
         if (abortFlag) { exporting = false; document.getElementById('progWrap').classList.remove('show'); return; }
-        showResult(new Blob(chunks, { type: mime || `video/${ext}` }), ext, `Realtime ${ext.toUpperCase()} (12 Mbps)`);
+        showResult(new Blob(chunks, { type: mime || `video/${ext}` }), ext, `Smooth ${ext.toUpperCase()} (4.5 Mbps)`);
       };
-      rec.start(250); if (as2) as2.start(0);
+      rec.start(500); if (as2) as2.start(0);
       const st = performance.now();
-      const iv = setInterval(() => {
-        if (abortFlag) { clearInterval(iv); rec.stop(); return; }
+      let stopped = false;
+      const tick = () => {
+        if (stopped) return;
+        if (abortFlag) { stopped = true; rec.stop(); return; }
         const el = (performance.now() - st) / 1000;
         drawFrame(octx, w, h, Math.min(DURATION, el), theme);
         setProg(Math.min(99, Math.round((el / DURATION) * 100)), `Recording ${ext.toUpperCase()} · ${Math.round(Math.min(DURATION, el))}s/${DURATION}s`);
-        if (el >= DURATION) { clearInterval(iv); rec.requestData(); setTimeout(() => rec.stop(), 140); }
-      }, 33);
+        if (el >= DURATION) { stopped = true; rec.requestData(); setTimeout(() => rec.stop(), 140); return; }
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
     }
 
     document.getElementById('btnExportTop').onclick = () => exportVideo('mp4');

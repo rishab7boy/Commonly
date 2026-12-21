@@ -8,6 +8,7 @@ import {
   Scale,
   Trash2,
 } from 'lucide-react';
+import { getApiUrl } from '../lib/apiBase';
 import {
   downloadBytes,
   generateA4TextPdf,
@@ -197,7 +198,7 @@ export function EverydayHelpPage({ initialTab, prefill }: EverydayHelpPageProps)
     setBillResult(null);
 
     try {
-      const res = await fetch('/api/explain-bill', {
+      const res = await fetch(getApiUrl('/api/explain-bill'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text: trimmed }),

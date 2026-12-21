@@ -18,6 +18,7 @@ import {
   Pencil,
   Trash2,
 } from 'lucide-react';
+import { getApiUrl } from '../lib/apiBase';
 import { downloadBytes } from '../utils/pdfExport';
 import { formatBytes, sanitizeInput, validateFileUpload } from '../utils/validation';
 
@@ -145,7 +146,7 @@ export function UploadPdfWorkflow({ onSwitchToManualLetter }: UploadPdfWorkflowP
       // Request plain-language explanations for field metadata only
       let explanationsMap = new Map<string, { label: string; help: string; example?: string }>();
       try {
-        const response = await fetch('/api/explain-pdf-fields', {
+        const response = await fetch(getApiUrl('/api/explain-pdf-fields'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({

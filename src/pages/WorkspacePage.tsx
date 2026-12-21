@@ -17,6 +17,7 @@ import {
   SupportReplyBuilder,
   VendorComparisonTool,
 } from '../components/CompanyOpsTools';
+import { getApiUrl } from '../lib/apiBase';
 import { downloadBytes, generateA4TextPdf, UnsupportedCharacterError } from '../utils/pdfExport';
 
 export type WorkspaceTab =
@@ -502,7 +503,7 @@ function ProposalBuilder() {
     setLoading(true);
     const localDraft = buildLocalSow();
     try {
-      const res = await fetch('/api/company-draft', {
+      const res = await fetch(getApiUrl('/api/company-draft'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ task: 'proposal', input: localDraft }),
@@ -775,7 +776,7 @@ function MeetingNotesTool() {
     setError(null);
     setLoading(true);
     try {
-      const res = await fetch('/api/company-draft', {
+      const res = await fetch(getApiUrl('/api/company-draft'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ task: 'meeting-notes', input: notes }),
@@ -904,7 +905,7 @@ function NdaExplainerTool() {
     setError(null);
     setLoading(true);
     try {
-      const res = await fetch('/api/company-draft', {
+      const res = await fetch(getApiUrl('/api/company-draft'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ task: 'nda-explainer', input: text }),

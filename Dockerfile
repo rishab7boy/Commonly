@@ -22,7 +22,7 @@ ENV PORT=8080
 ENV TRIVY_PATH=/usr/local/bin/trivy
 ENV OSV_SCANNER_PATH=/usr/local/bin/osv-scanner
 
-ARG TRIVY_VERSION=0.58.2
+ARG TRIVY_VERSION=0.77.0
 ARG OSV_SCANNER_VERSION=1.9.2
 
 RUN apt-get update \

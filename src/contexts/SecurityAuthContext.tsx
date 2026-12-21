@@ -94,6 +94,7 @@ interface SecurityAuthContextValue {
   activeOrg: SecurityOrgSummary | null;
   capabilities: SecurityCapabilities | null;
   authError: string | null;
+  clearAuthError: () => void;
   refreshProfile: () => Promise<void>;
   signInGoogle: () => Promise<void>;
   signInGithub: () => Promise<void>;
@@ -172,25 +173,29 @@ export function SecurityAuthProvider({ children }: { children: ReactNode }) {
     await loadProfile(auth.currentUser);
   }, [loadProfile]);
 
-  const runAuthAction = async (action: () => Promise<unknown>) => {
+  const clearAuthError = useCallback(() => {
+    setAuthError(null);
+  }, []);
+
+  const runAuthAction = async (action: () => Promise<unknown>, methodLabel?: string) => {
     setAuthError(null);
     try {
       await action();
     } catch (err) {
-      const friendly = getFriendlyAuthError(err);
+      const friendly = getFriendlyAuthError(err, methodLabel);
       setAuthError(friendly.message);
       throw err;
     }
   };
 
-  const signInGoogle = () => runAuthAction(signInWithGoogle);
-  const signInGithub = () => runAuthAction(signInWithGithub);
-  const signInMicrosoft = () => runAuthAction(signInWithMicrosoft);
-  const signInApple = () => runAuthAction(signInWithApple);
-  const signInGuest = () => runAuthAction(signInAsGuest);
+  const signInGoogle = () => runAuthAction(signInWithGoogle, 'Google');
+  const signInGithub = () => runAuthAction(signInWithGithub, 'GitHub');
+  const signInMicrosoft = () => runAuthAction(signInWithMicrosoft, 'Microsoft');
+  const signInApple = () => runAuthAction(signInWithApple, 'Apple');
+  const signInGuest = () => runAuthAction(signInAsGuest, 'Guest sign-in');
 
   const signInEmail = (email: string, password: string) =>
-    runAuthAction(() => signInWithEmailAndPassword(auth, email.trim(), password));
+    runAuthAction(() => signInWithEmailAndPassword(auth, email.trim(), password), 'Email & Password');
 
   const signUpEmail = async (email: string, password: string, displayName: string) => {
     setAuthError(null);
@@ -204,28 +209,30 @@ export function SecurityAuthProvider({ children }: { children: ReactNode }) {
       await loadProfile(cred.user);
     } catch (err) {
       skipNextAuthSyncRef.current = false;
-      const friendly = getFriendlyAuthError(err);
+      const friendly = getFriendlyAuthError(err, 'Email & Password');
       setAuthError(friendly.message);
       throw err;
     }
   };
 
-  const sendEmailMagicLink = (email: string) => runAuthAction(() => sendMagicLink(email));
+  const sendEmailMagicLink = (email: string) =>
+    runAuthAction(() => sendMagicLink(email), 'Email Magic Link');
   const finishEmailMagicLink = (email: string) =>
-    runAuthAction(() => completeMagicLinkSignIn(email));
+    runAuthAction(() => completeMagicLinkSignIn(email), 'Email Magic Link');
 
   const startPhoneSignIn = async (phoneNumber: string, verifier: RecaptchaVerifier) => {
     setAuthError(null);
     try {
       return await sendPhoneOtp(phoneNumber, verifier);
     } catch (err) {
-      const friendly = getFriendlyAuthError(err);
+      const friendly = getFriendlyAuthError(err, 'Phone SMS');
       setAuthError(friendly.message);
       throw err;
     }
   };
 
-  const sendResetEmail = (email: string) => runAuthAction(() => resetPassword(email));
+  const sendResetEmail = (email: string) =>
+    runAuthAction(() => resetPassword(email), 'Password reset');
 
   const checkUsernameAvailability = useCallback(async (username: string): Promise<UsernameCheckResult> => {
     const res = await authFetch(
@@ -296,6 +303,7 @@ export function SecurityAuthProvider({ children }: { children: ReactNode }) {
         activeOrg,
         capabilities,
         authError,
+        clearAuthError,
         refreshProfile,
         signInGoogle,
         signInGithub,

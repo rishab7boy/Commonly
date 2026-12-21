@@ -225,7 +225,7 @@ export function SecurityLayout({
 
       {/* Main Content */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex items-center justify-between gap-4 border-b border-neutral-200 bg-white/95 px-4 py-3 backdrop-blur-xs sm:px-6 dark:border-neutral-800 dark:bg-[#0C1220]/95">
+        <header className="sticky top-0 z-30 flex items-center justify-between gap-4 border-b border-neutral-200 bg-white px-4 py-3 sm:px-6 dark:border-neutral-800 dark:bg-[#0C1220]">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"

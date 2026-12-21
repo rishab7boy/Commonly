@@ -21,6 +21,7 @@ import {
   getFriendlyAuthError,
   getPendingMagicLinkEmail,
   isMagicLinkUrl,
+  normalizePhoneE164,
   type FriendlyAuthError,
 } from '../../lib/firebase';
 import type { AppRoute } from '../../types/commonly';
@@ -98,6 +99,7 @@ export function AuthPage({ onNavigate, onToast }: AuthPageProps) {
     startPhoneSignIn,
     sendResetEmail,
     refreshProfile,
+    clearAuthError,
     authError,
   } = useSecurityAuth();
 
@@ -116,9 +118,14 @@ export function AuthPage({ onNavigate, onToast }: AuthPageProps) {
   // Phone OTP states
   const [phoneCountryCode, setPhoneCountryCode] = useState('+91');
   const [phoneLocal, setPhoneLocal] = useState('');
+  const [sentPhoneE164, setSentPhoneE164] = useState('');
   const [otpCode, setOtpCode] = useState('');
   const [confirmationResult, setConfirmationResult] = useState<ConfirmationResult | null>(null);
+  const [resendCooldown, setResendCooldown] = useState(0);
+  const [phoneStage, setPhoneStage] = useState<'idle' | 'verifying' | 'sending'>('idle');
+  const [recaptchaMountKey, setRecaptchaMountKey] = useState(0);
   const recaptchaRef = useRef<RecaptchaVerifier | null>(null);
+  const recaptchaContainerRef = useRef<HTMLDivElement | null>(null);
 
   const [submitting, setSubmitting] = useState(false);
   const [activeProvider, setActiveProvider] = useState<string | null>(null);
@@ -138,7 +145,7 @@ export function AuthPage({ onNavigate, onToast }: AuthPageProps) {
           onToast('Signed in via email magic link.', 'success');
         })
         .catch((err) => {
-          const friendly = getFriendlyAuthError(err);
+          const friendly = getFriendlyAuthError(err, 'Email Magic Link');
           setLocalError(friendly);
           setAwaitingMagicEmailConfirm(true);
           setMethodTab('magic');
@@ -155,6 +162,19 @@ export function AuthPage({ onNavigate, onToast }: AuthPageProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const destroyRecaptcha = () => {
+    if (recaptchaRef.current) {
+      try {
+        recaptchaRef.current.clear();
+      } catch {
+        // ignore
+      }
+      recaptchaRef.current = null;
+    }
+    // Remount a pristine empty container node so Firebase never binds to a stale widget
+    setRecaptchaMountKey((prev) => prev + 1);
+  };
+
   // Cleanup reCAPTCHA verifier on unmount
   useEffect(() => {
     return () => {
@@ -169,8 +189,18 @@ export function AuthPage({ onNavigate, onToast }: AuthPageProps) {
     };
   }, []);
 
+  // Resend SMS cooldown timer
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const id = window.setInterval(() => {
+      setResendCooldown((prev) => (prev > 1 ? prev - 1 : 0));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [resendCooldown]);
+
   const clearFeedback = () => {
     setLocalError(null);
+    clearAuthError();
     setResetSent(false);
     setMagicSent(false);
   };
@@ -201,7 +231,7 @@ export function AuthPage({ onNavigate, onToast }: AuthPageProps) {
         'success'
       );
     } catch (err) {
-      const friendly = getFriendlyAuthError(err);
+      const friendly = getFriendlyAuthError(err, key === 'guest' ? 'Guest sign-in' : label);
       setLocalError(friendly);
       onToast(friendly.message, 'error');
     } finally {
@@ -228,7 +258,10 @@ export function AuthPage({ onNavigate, onToast }: AuthPageProps) {
         onToast('Signed in to Commonly.', 'success');
       }
     } catch (err) {
-      const friendly = getFriendlyAuthError(err);
+      const friendly = getFriendlyAuthError(
+        err,
+        mode === 'reset' ? 'Password reset' : 'Email & Password'
+      );
       setLocalError(friendly);
       onToast(friendly.message, 'error');
     } finally {
@@ -253,7 +286,7 @@ export function AuthPage({ onNavigate, onToast }: AuthPageProps) {
         onToast('Magic sign-in link sent. Check your inbox.', 'success');
       }
     } catch (err) {
-      const friendly = getFriendlyAuthError(err);
+      const friendly = getFriendlyAuthError(err, 'Email Magic Link');
       setLocalError(friendly);
       onToast(friendly.message, 'error');
     } finally {
@@ -262,43 +295,63 @@ export function AuthPage({ onNavigate, onToast }: AuthPageProps) {
     }
   };
 
-  const handleSendPhoneCode = async (e: FormEvent) => {
-    e.preventDefault();
+  const normalizedPhone = normalizePhoneE164(phoneCountryCode, phoneLocal);
+
+  const sendOtpToNormalizedPhone = async () => {
     clearFeedback();
-    const cleaned = phoneLocal.replace(/[^\d]/g, '');
-    if (cleaned.length < 7) {
+    const digitsOnly = normalizedPhone.replace(/[^\d]/g, '');
+    if (digitsOnly.length < 8 || digitsOnly.length > 15) {
       setLocalError({
         code: 'auth/invalid-phone-number',
-        message: 'Enter a valid phone number (at least 7 digits).',
+        message: 'Enter a valid phone number with country code (for example +919876543210).',
       });
       return;
     }
-    const fullNumber = `${phoneCountryCode}${cleaned}`;
+    const container = recaptchaContainerRef.current;
+    if (!container) {
+      setLocalError({
+        code: 'auth/captcha-check-failed',
+        message: 'Verification widget is not ready yet. Please click Send SMS Code again.',
+      });
+      return;
+    }
+
     setSubmitting(true);
     setActiveProvider('phone');
+    setPhoneStage('verifying');
     try {
-      if (!recaptchaRef.current) {
-        recaptchaRef.current = createPhoneRecaptcha('commonly-recaptcha-container');
+      let verifier = recaptchaRef.current;
+      if (!verifier) {
+        verifier = createPhoneRecaptcha(container, {
+          size: 'invisible',
+          onExpired: () => {
+            destroyRecaptcha();
+          },
+        });
+        recaptchaRef.current = verifier;
+        await verifier.render();
       }
-      const result = await startPhoneSignIn(fullNumber, recaptchaRef.current);
+      setPhoneStage('sending');
+      const result = await startPhoneSignIn(normalizedPhone, verifier);
       setConfirmationResult(result);
-      onToast(`Verification code sent to ${fullNumber}.`, 'success');
+      setSentPhoneE164(normalizedPhone);
+      setResendCooldown(30);
+      onToast(`Verification code sent to ${normalizedPhone}.`, 'success');
     } catch (err) {
-      const friendly = getFriendlyAuthError(err);
+      const friendly = getFriendlyAuthError(err, 'Phone SMS');
       setLocalError(friendly);
       onToast(friendly.message, 'error');
-      if (recaptchaRef.current) {
-        try {
-          recaptchaRef.current.clear();
-        } catch {
-          // ignore
-        }
-        recaptchaRef.current = null;
-      }
+      destroyRecaptcha();
     } finally {
+      setPhoneStage('idle');
       setSubmitting(false);
       setActiveProvider(null);
     }
+  };
+
+  const handleSendPhoneCode = async (e: FormEvent) => {
+    e.preventDefault();
+    await sendOtpToNormalizedPhone();
   };
 
   const handleVerifyPhoneOtp = async (e: FormEvent) => {
@@ -311,7 +364,7 @@ export function AuthPage({ onNavigate, onToast }: AuthPageProps) {
       await confirmationResult.confirm(otpCode.trim());
       onToast('Phone verified! Let’s set up your username profile.', 'success');
     } catch (err) {
-      const friendly = getFriendlyAuthError(err);
+      const friendly = getFriendlyAuthError(err, 'Phone SMS');
       setLocalError(friendly);
       onToast(friendly.message, 'error');
     } finally {
@@ -431,6 +484,9 @@ export function AuthPage({ onNavigate, onToast }: AuthPageProps) {
                   key={tab.id}
                   type="button"
                   onClick={() => {
+                    if (tab.id !== 'phone' && methodTab === 'phone') {
+                      destroyRecaptcha();
+                    }
                     setMethodTab(tab.id);
                     clearFeedback();
                   }}
@@ -668,13 +724,18 @@ export function AuthPage({ onNavigate, onToast }: AuthPageProps) {
                       <input
                         type="tel"
                         required
-                        autoComplete="tel-national"
+                        autoComplete="tel"
                         value={phoneLocal}
                         onChange={(e) => setPhoneLocal(e.target.value)}
-                        placeholder="9876543210"
+                        placeholder="9876543210 or +919876543210"
                         className="flex-1 rounded-xl border border-neutral-300 bg-white px-3.5 py-2.5 text-sm text-neutral-950 focus:border-[#1D4ED8] focus:bg-white focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-white dark:focus:border-[#60A5FA] dark:focus:bg-neutral-950"
                       />
                     </div>
+                    {normalizedPhone && (
+                      <p className="mt-1 font-mono text-[11px] text-neutral-500 dark:text-neutral-400">
+                        Will send SMS to <span className="text-neutral-900 dark:text-neutral-200">{normalizedPhone}</span>
+                      </p>
+                    )}
                   </div>
                   <button
                     type="submit"
@@ -682,16 +743,21 @@ export function AuthPage({ onNavigate, onToast }: AuthPageProps) {
                     className="cartoon-pop flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border-2 border-neutral-950 bg-neutral-950 px-4 text-sm font-bold text-white hover:bg-[#1D4ED8] hover:border-[#1D4ED8] disabled:opacity-60 dark:border-white dark:bg-white dark:text-neutral-950 dark:hover:bg-[#1D4ED8] dark:hover:border-[#1D4ED8] dark:hover:text-white"
                   >
                     {activeProvider === 'phone' && <Loader2 className="h-4 w-4 animate-spin" />}
-                    <span>Send SMS Code</span>
+                    <span>
+                      {phoneStage === 'verifying'
+                        ? 'Verifying check...'
+                        : phoneStage === 'sending'
+                          ? 'Sending SMS...'
+                          : 'Send SMS Code'}
+                    </span>
                   </button>
                 </form>
               ) : (
                 <form onSubmit={handleVerifyPhoneOtp} className="space-y-3.5">
                   <p className="text-xs text-neutral-600 dark:text-neutral-400">
                     Enter the 6-digit code sent to{' '}
-                    <strong className="text-neutral-950 dark:text-white">
-                      {phoneCountryCode}
-                      {phoneLocal.replace(/[^\d]/g, '')}
+                    <strong className="font-mono text-neutral-950 dark:text-white">
+                      {sentPhoneE164 || normalizedPhone}
                     </strong>
                     .
                   </p>
@@ -718,30 +784,50 @@ export function AuthPage({ onNavigate, onToast }: AuthPageProps) {
                     {activeProvider === 'phone' && <Loader2 className="h-4 w-4 animate-spin" />}
                     <span>Verify & Continue</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setConfirmationResult(null);
-                      setOtpCode('');
-                      clearFeedback();
-                    }}
-                    className="w-full text-center text-xs font-semibold text-neutral-600 hover:text-neutral-950 dark:text-neutral-400 dark:hover:text-white"
-                  >
-                    Use a different number
-                  </button>
+                  <div className="flex items-center justify-between text-xs">
+                    <button
+                      type="button"
+                      disabled={submitting || resendCooldown > 0}
+                      onClick={() => void sendOtpToNormalizedPhone()}
+                      className="font-semibold text-[#1D4ED8] hover:underline disabled:text-neutral-400 disabled:no-underline dark:text-[#60A5FA]"
+                    >
+                      {resendCooldown > 0 ? `Resend in ${resendCooldown}s` : 'Resend SMS code'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmationResult(null);
+                        setSentPhoneE164('');
+                        setOtpCode('');
+                        setResendCooldown(0);
+                        destroyRecaptcha();
+                        clearFeedback();
+                      }}
+                      className="font-semibold text-neutral-600 hover:text-neutral-950 dark:text-neutral-400 dark:hover:text-white"
+                    >
+                      Use a different number
+                    </button>
+                  </div>
                 </form>
               )}
-              <div id="commonly-recaptcha-container" />
             </div>
           )}
+
+          {/* Persistent pristine reCAPTCHA mount node outside conditional tab unmounts */}
+          <div key={recaptchaMountKey} ref={recaptchaContainerRef} className="mt-1" />
 
           {/* Error alert */}
           {activeErrorMessage && (
             <div
               role="alert"
-              className="mt-4 space-y-2.5 rounded-xl border border-red-300 bg-red-50 px-3.5 py-3 text-xs font-medium text-red-800 dark:border-red-800 dark:bg-red-950/60 dark:text-red-200"
+              className="mt-4 space-y-2 rounded-xl border border-red-300 bg-red-50 px-3.5 py-3 text-xs font-medium text-red-800 dark:border-red-800 dark:bg-red-950/60 dark:text-red-200"
             >
               <p>{activeErrorMessage}</p>
+              {localError?.code && localError.code !== 'auth/unknown' && (
+                <p className="font-mono text-[10px] text-red-700/80 dark:text-red-300/80">
+                  Error code: {localError.code}
+                </p>
+              )}
               {localError?.unauthorizedDomain && (
                 <div className="flex flex-wrap items-center gap-2 pt-0.5">
                   <code className="break-all rounded border border-red-200 bg-white px-2 py-1 font-mono text-[11px] text-neutral-900 dark:border-red-900 dark:bg-neutral-950 dark:text-white">

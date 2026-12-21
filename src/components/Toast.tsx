@@ -25,7 +25,7 @@ export function ToastContainer({ toasts, onDismiss }: ToastContainerProps) {
         <div
           key={toast.id}
           role={toast.variant === 'error' ? 'alert' : 'status'}
-          className={`pointer-events-auto flex items-start gap-2.5 rounded-2xl border px-4 py-3 text-sm shadow-lg backdrop-blur-md transition-all animate-toast-in ${
+          className={`pointer-events-auto flex items-start gap-2.5 rounded-2xl border px-4 py-3 text-sm shadow-lg transition-all animate-toast-in ${
             toast.variant === 'error'
               ? 'border-neutral-950 bg-neutral-950 text-white dark:border-white dark:bg-white dark:text-neutral-950'
               : 'border-neutral-300 bg-white/95 text-neutral-950 dark:border-neutral-700 dark:bg-[#141414]/95 dark:text-white'

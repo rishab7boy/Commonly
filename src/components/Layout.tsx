@@ -68,7 +68,7 @@ export function Layout({
         Skip to content
       </a>
 
-      <header className="sticky top-0 z-40 border-b-2 border-neutral-950 bg-white/95 backdrop-blur-sm dark:border-[#E11D48]/70 dark:bg-[#090D16]/95">
+      <header className="sticky top-0 z-40 border-b-2 border-neutral-950 bg-white dark:border-[#E11D48]/70 dark:bg-[#090D16]">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
           {/* Zone 1: Brand icon + COMMONLY wordmark */}
           <button

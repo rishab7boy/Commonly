@@ -97,7 +97,7 @@ export function CommandPalette({ open, onClose, onJump }: CommandPaletteProps) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-neutral-950/45 px-4 pt-20 backdrop-blur-xs dark:bg-black/65"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-neutral-950/55 px-4 pt-20 dark:bg-black/75"
       role="dialog"
       aria-modal="true"
       aria-label="Quick command palette"

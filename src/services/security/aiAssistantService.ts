@@ -61,7 +61,7 @@ function getGeminiClient(): GoogleGenAI | null {
   });
 }
 
-function withTimeout<T>(promise: Promise<T>, ms = 18000): Promise<T> {
+function withTimeout<T>(promise: Promise<T>, ms = 25000): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('AI request timed out.')), ms);
     promise
@@ -74,6 +74,12 @@ function withTimeout<T>(promise: Promise<T>, ms = 18000): Promise<T> {
         reject(err);
       });
   });
+}
+
+function stripJsonFences(raw: string): string {
+  const trimmed = raw.trim();
+  const match = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+  return match ? match[1].trim() : trimmed;
 }
 
 export function isAiProviderConfigured(): boolean {
@@ -133,45 +139,67 @@ STRICT GROUNDING RULES:
 5. Keep secrets redacted and never ask users to paste raw credentials or private keys.
 6. Return all 7 structured fields accurately and concisely.`;
 
-  const model = 'gemini-helium';
+  const requestPayload = {
+    input: JSON.stringify(safeContextPayload),
+    system_instruction: systemInstruction,
+    store: false,
+    response_format: {
+      type: 'text' as const,
+      mime_type: 'application/json' as const,
+      schema: {
+        type: 'object',
+        properties: {
+          simpleExplanation: { type: 'string' },
+          technicalExplanation: { type: 'string' },
+          potentialImpact: { type: 'string' },
+          affectedComponent: { type: 'string' },
+          recommendedFix: { type: 'string' },
+          verificationSteps: { type: 'array', items: { type: 'string' } },
+          references: { type: 'array', items: { type: 'string' } },
+        },
+        required: [
+          'simpleExplanation',
+          'technicalExplanation',
+          'potentialImpact',
+          'affectedComponent',
+          'recommendedFix',
+          'verificationSteps',
+          'references',
+        ],
+      },
+    },
+  };
+
+  let model = 'gemini-helium';
 
   try {
-    const interaction = await withTimeout(
-      ai.interactions.create({
-        model,
-        input: JSON.stringify(safeContextPayload),
-        system_instruction: systemInstruction,
-        generation_config: { thinking_level: 'low' },
-        store: false,
-        response_format: {
-          type: 'text',
-          mime_type: 'application/json',
-          schema: {
-            type: 'object',
-            properties: {
-              simpleExplanation: { type: 'string' },
-              technicalExplanation: { type: 'string' },
-              potentialImpact: { type: 'string' },
-              affectedComponent: { type: 'string' },
-              recommendedFix: { type: 'string' },
-              verificationSteps: { type: 'array', items: { type: 'string' } },
-              references: { type: 'array', items: { type: 'string' } },
-            },
-            required: [
-              'simpleExplanation',
-              'technicalExplanation',
-              'potentialImpact',
-              'affectedComponent',
-              'recommendedFix',
-              'verificationSteps',
-              'references',
-            ],
-          },
-        },
-      })
-    );
+    let interaction;
+    try {
+      interaction = await withTimeout(
+        ai.interactions.create({
+          model: 'gemini-helium',
+          generation_config: { thinking_level: 'low' },
+          ...requestPayload,
+        }),
+        20000
+      );
+    } catch (primaryErr) {
+      console.warn(
+        'Security AI primary model failed, retrying with fallback:',
+        primaryErr instanceof Error ? primaryErr.message : primaryErr
+      );
+      model = 'gemini-3.5-flash-lite';
+      interaction = await withTimeout(
+        ai.interactions.create({
+          model: 'gemini-3.5-flash-lite',
+          generation_config: { thinking_level: 'minimal' },
+          ...requestPayload,
+        }),
+        20000
+      );
+    }
 
-    const parsed = JSON.parse(interaction.output_text?.trim() || '{}') as Partial<SecurityAssistantStructuredResponse>;
+    const parsed = JSON.parse(stripJsonFences(interaction.output_text?.trim() || '{}')) as Partial<SecurityAssistantStructuredResponse>;
 
     return {
       simpleExplanation:

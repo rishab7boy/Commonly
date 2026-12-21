@@ -49,7 +49,7 @@ const EMAIL_LINK_STORAGE_KEY = 'commonly_email_link_address';
 export async function sendMagicLink(email: string): Promise<void> {
   const trimmed = email.trim();
   const redirectUrl =
-    typeof window !== 'undefined' ? `${window.location.origin}/#/auth` : 'http://localhost:3000/#/auth';
+    typeof window !== 'undefined' ? `${window.location.origin}/` : 'http://localhost:3000/';
   await sendSignInLinkToEmail(auth, trimmed, {
     url: redirectUrl,
     handleCodeInApp: true,
@@ -89,9 +89,34 @@ export async function completeMagicLinkSignIn(email: string, url?: string) {
   return result;
 }
 
-export function createPhoneRecaptcha(containerId: string): RecaptchaVerifier {
-  return new RecaptchaVerifier(auth, containerId, {
-    size: 'invisible',
+export function normalizePhoneE164(countryCode: string, rawInput: string): string {
+  const trimmed = rawInput.trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('+')) {
+    const digits = trimmed.replace(/[^\d]/g, '');
+    return digits ? `+${digits}` : '';
+  }
+  const ccDigits = countryCode.replace(/[^\d]/g, '');
+  let localDigits = trimmed.replace(/[^\d]/g, '');
+  if (!localDigits) return '';
+  // Strip duplicated country code (e.g. user picked +91 and typed 919876543210)
+  if (ccDigits && localDigits.startsWith(ccDigits) && localDigits.length >= ccDigits.length + 9) {
+    localDigits = localDigits.slice(ccDigits.length);
+  }
+  // Strip leading national trunk zero (e.g. 09876543210 -> 9876543210)
+  localDigits = localDigits.replace(/^0+/, '');
+  return localDigits ? `+${ccDigits}${localDigits}` : '';
+}
+
+export function createPhoneRecaptcha(
+  containerOrId: string | HTMLElement,
+  options?: { size?: 'invisible' | 'normal'; onExpired?: () => void }
+): RecaptchaVerifier {
+  return new RecaptchaVerifier(auth, containerOrId, {
+    size: options?.size ?? 'invisible',
+    'expired-callback': () => {
+      options?.onExpired?.();
+    },
   });
 }
 
@@ -130,12 +155,14 @@ export interface FriendlyAuthError {
   unauthorizedDomain?: string;
 }
 
-export function getFriendlyAuthError(err: unknown): FriendlyAuthError {
+export function getFriendlyAuthError(err: unknown, methodLabel?: string): FriendlyAuthError {
   const code =
     err && typeof err === 'object' && 'code' in err && typeof (err as { code?: unknown }).code === 'string'
       ? (err as { code: string }).code
       : '';
+  const rawMessage = err instanceof Error ? err.message : '';
   const hostname = typeof window !== 'undefined' ? window.location.hostname : '';
+  const method = methodLabel || 'This sign-in method';
 
   switch (code) {
     case 'auth/unauthorized-domain':
@@ -147,7 +174,7 @@ export function getFriendlyAuthError(err: unknown): FriendlyAuthError {
     case 'auth/popup-blocked':
       return {
         code,
-        message: 'Your browser blocked the sign-in popup. Allow popups for this site or use Email & Password / Magic Link below.',
+        message: `Your browser blocked the ${method} popup. Allow popups for this site and click again, or try another enabled sign-in option.`,
       };
     case 'auth/popup-closed-by-user':
     case 'auth/cancelled-popup-request':
@@ -156,9 +183,20 @@ export function getFriendlyAuthError(err: unknown): FriendlyAuthError {
         message: 'Sign-in popup was closed before finishing. Try again or pick another sign-in option.',
       };
     case 'auth/operation-not-allowed':
+    case 'auth/admin-restricted-operation': {
+      const phoneHint =
+        methodLabel === 'Phone SMS'
+          ? ' For real SMS delivery, enable Phone sign-in (Blaze billing required for live numbers; test phone numbers work free on Spark).'
+          : '';
       return {
         code,
-        message: `This sign-in method is not enabled yet in Firebase Console. Enable it under project "${firebaseProjectId}" → Authentication → Sign-in method.`,
+        message: `${method} is not enabled yet in Firebase Console. Enable it under project "${firebaseProjectId}" → Authentication → Sign-in method.${phoneHint}`,
+      };
+    }
+    case 'auth/billing-not-enabled':
+      return {
+        code,
+        message: `Real SMS OTP requires the Blaze (pay-as-you-go) plan in Firebase project "${firebaseProjectId}", or add a test phone number under Authentication → Sign-in method → Phone.`,
       };
     case 'auth/invalid-credential':
     case 'auth/wrong-password':
@@ -186,7 +224,7 @@ export function getFriendlyAuthError(err: unknown): FriendlyAuthError {
     case 'auth/missing-phone-number':
       return {
         code,
-        message: 'Enter a valid phone number with country code (for example +919876543210 or +14155550100).',
+        message: 'Enter a valid phone number in international format (for example +919876543210 or +14155550100).',
       };
     case 'auth/invalid-verification-code':
       return {
@@ -207,12 +245,17 @@ export function getFriendlyAuthError(err: unknown): FriendlyAuthError {
     case 'auth/quota-exceeded':
       return {
         code,
-        message: 'SMS quota reached for now. Please try Google, GitHub, Email, or another sign-in option.',
+        message: 'SMS quota reached for now. Add a Firebase test phone number or use Google / another sign-in option.',
       };
     case 'auth/captcha-check-failed':
+    case 'auth/invalid-recaptcha-token':
+    case 'auth/missing-recaptcha-token':
+    case 'auth/invalid-app-credential':
+    case 'auth/missing-client-identifier':
       return {
         code,
-        message: 'Human verification failed. Refresh the page and try sending the SMS code again.',
+        unauthorizedDomain: hostname || undefined,
+        message: `Phone verification check (reCAPTCHA) could not be completed on ${hostname || 'this origin'}. Make sure this domain is in Firebase Authorized domains, disable strict ad/tracker blockers for google.com/gstatic.com, and try again.`,
       };
     case 'auth/too-many-requests':
       return {
@@ -229,10 +272,15 @@ export function getFriendlyAuthError(err: unknown): FriendlyAuthError {
         code,
         message: 'This email is already registered with a different sign-in method. Sign in with the original method.',
       };
+    case 'auth/internal-error':
+      return {
+        code,
+        message: `Authentication service returned an internal error while starting ${method}. Verify the provider is fully configured in Firebase project "${firebaseProjectId}" and retry.`,
+      };
     default:
       return {
         code: code || 'auth/unknown',
-        message: err instanceof Error ? err.message : 'Authentication failed. Please try again.',
+        message: rawMessage || 'Authentication failed. Please try again.',
       };
   }
 }

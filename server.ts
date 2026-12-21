@@ -110,7 +110,7 @@ function sanitizeText(value: unknown, maxLen: number): string {
   return value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').trim().slice(0, maxLen);
 }
 
-function withTimeout<T>(promise: Promise<T>, ms = 12000): Promise<T> {
+function withTimeout<T>(promise: Promise<T>, ms = 25000): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('Gemini request timed out')), ms);
     promise
@@ -123,6 +123,100 @@ function withTimeout<T>(promise: Promise<T>, ms = 12000): Promise<T> {
         reject(err);
       });
   });
+}
+
+function stripJsonFences(raw: string): string {
+  const trimmed = raw.trim();
+  const match = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+  return match ? match[1].trim() : trimmed;
+}
+
+function describeGeminiError(err: unknown): { status: number; message: string } {
+  const raw = err instanceof Error ? err.message : String(err || '');
+  const lower = raw.toLowerCase();
+  if (lower.includes('api_key_invalid') || lower.includes('permission_denied') || lower.includes('403')) {
+    return {
+      status: 502,
+      message: 'AI key was rejected by the provider. Check GEMINI_API_KEY in Settings > Secrets.',
+    };
+  }
+  if (lower.includes('resource_exhausted') || lower.includes('429') || lower.includes('quota')) {
+    return {
+      status: 429,
+      message: 'AI quota limit reached right now. Please wait a moment and try again.',
+    };
+  }
+  if (lower.includes('timed out') || lower.includes('timeout')) {
+    return {
+      status: 504,
+      message: 'Commonly AI took too long to respond. Please try again in a moment.',
+    };
+  }
+  return {
+    status: 502,
+    message: 'Commonly AI hit a temporary error. Please try again in a moment.',
+  };
+}
+
+interface NonStreamingInteractionParams {
+  model: 'gemini-helium' | 'gemini-3.5-flash-lite';
+  input: string;
+  system_instruction?: string;
+  generation_config?: {
+    thinking_level?: 'minimal' | 'low' | 'medium' | 'high';
+  };
+  store?: boolean;
+  response_format?: {
+    type: 'text';
+    mime_type: 'application/json';
+    schema: Record<string, unknown>;
+  };
+}
+
+async function runGeminiWithFallback(
+  ai: GoogleGenAI,
+  params: NonStreamingInteractionParams,
+  options: {
+    fallbackModel?: 'gemini-helium' | 'gemini-3.5-flash-lite';
+    fallbackThinkingLevel?: 'minimal' | 'low';
+    primaryTimeoutMs?: number;
+    fallbackTimeoutMs?: number;
+  } = {}
+): Promise<{ interaction: { output_text?: string }; model: string }> {
+  const primaryTimeoutMs = options.primaryTimeoutMs ?? 15000;
+  const fallbackTimeoutMs = options.fallbackTimeoutMs ?? 20000;
+  const primaryModel = params.model;
+  const fallbackModel =
+    options.fallbackModel ?? (primaryModel === 'gemini-helium' ? 'gemini-3.5-flash-lite' : 'gemini-helium');
+  const fallbackThinkingLevel =
+    options.fallbackThinkingLevel ?? (fallbackModel === 'gemini-helium' ? 'low' : 'minimal');
+
+  try {
+    const interaction = await withTimeout(
+      ai.interactions.create({ ...params, stream: false, store: false }),
+      primaryTimeoutMs
+    );
+    return { interaction: { output_text: interaction.output_text }, model: primaryModel };
+  } catch (primaryErr) {
+    console.warn(
+      `Gemini primary model (${primaryModel}) failed, retrying with ${fallbackModel}:`,
+      primaryErr instanceof Error ? primaryErr.message : primaryErr
+    );
+    const interaction = await withTimeout(
+      ai.interactions.create({
+        ...params,
+        model: fallbackModel,
+        generation_config: {
+          ...(params.generation_config ?? {}),
+          thinking_level: fallbackThinkingLevel,
+        },
+        stream: false,
+        store: false,
+      }),
+      fallbackTimeoutMs
+    );
+    return { interaction: { output_text: interaction.output_text }, model: fallbackModel };
+  }
 }
 
 function keywordRouteProblem(query: string, note?: string): ProblemFinderResult {
@@ -716,80 +810,82 @@ Available tools:
 
 Return up to 2 short, practical follow-up questions only if helpful to pre-fill the matched tool (otherwise return an empty array).`;
 
-      const interaction = await withTimeout(
-        ai.interactions.create({
-        model: 'gemini-3.5-flash-lite',
-        input: query,
-        system_instruction: systemInstruction,
-        generation_config: { thinking_level: 'minimal' },
-        store: false,
-        response_format: {
-          type: 'text',
-          mime_type: 'application/json',
-          schema: {
-            type: 'object',
-            properties: {
-              category: { type: 'string' },
-              tool: {
-                type: 'string',
-                enum: [
-                  'form-scholarship',
-                  'form-pdf-upload',
-                  'form-autofill-assistant',
-                  'biz-invoice',
-                  'biz-proposal',
-                  'biz-bug-report',
-                  'biz-meeting-notes',
-                  'biz-nda-explainer',
-                  'biz-release-checklist',
-                  'biz-prd',
-                  'biz-support-reply',
-                  'biz-hr-docs',
-                  'biz-sop',
-                  'biz-security-policy',
-                  'biz-vendor-eval',
-                  'tool-image-to-pdf',
-                  'tool-pdf-merge',
-                  'tool-pdf-compress',
-                  'tool-image-resize',
-                  'doc-application-letter',
-                  'doc-cover-letter',
-                  'doc-resume',
-                  'help-complaint-letter',
-                  'help-bill-explainer',
-                  'none',
-                ],
-              },
-              title: { type: 'string' },
-              summary: { type: 'string' },
-              followUps: {
-                type: 'array',
-                items: {
-                  type: 'object',
-                  properties: {
-                    id: { type: 'string' },
-                    question: { type: 'string' },
-                    placeholder: { type: 'string' },
-                    type: { type: 'string', enum: ['text', 'textarea', 'select'] },
-                    options: { type: 'array', items: { type: 'string' } },
+      const { interaction } = await runGeminiWithFallback(
+        ai,
+        {
+          model: 'gemini-3.5-flash-lite',
+          input: query,
+          system_instruction: systemInstruction,
+          generation_config: { thinking_level: 'minimal' },
+          store: false,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: {
+              type: 'object',
+              properties: {
+                category: { type: 'string' },
+                tool: {
+                  type: 'string',
+                  enum: [
+                    'form-scholarship',
+                    'form-pdf-upload',
+                    'form-autofill-assistant',
+                    'biz-invoice',
+                    'biz-proposal',
+                    'biz-bug-report',
+                    'biz-meeting-notes',
+                    'biz-nda-explainer',
+                    'biz-release-checklist',
+                    'biz-prd',
+                    'biz-support-reply',
+                    'biz-hr-docs',
+                    'biz-sop',
+                    'biz-security-policy',
+                    'biz-vendor-eval',
+                    'tool-image-to-pdf',
+                    'tool-pdf-merge',
+                    'tool-pdf-compress',
+                    'tool-image-resize',
+                    'doc-application-letter',
+                    'doc-cover-letter',
+                    'doc-resume',
+                    'help-complaint-letter',
+                    'help-bill-explainer',
+                    'none',
+                  ],
+                },
+                title: { type: 'string' },
+                summary: { type: 'string' },
+                followUps: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      id: { type: 'string' },
+                      question: { type: 'string' },
+                      placeholder: { type: 'string' },
+                      type: { type: 'string', enum: ['text', 'textarea', 'select'] },
+                      options: { type: 'array', items: { type: 'string' } },
+                    },
+                    required: ['id', 'question', 'placeholder', 'type'],
                   },
-                  required: ['id', 'question', 'placeholder', 'type'],
                 },
               },
+              required: ['category', 'tool', 'title', 'summary', 'followUps'],
             },
-            required: ['category', 'tool', 'title', 'summary', 'followUps'],
           },
         },
-      })
+        { primaryTimeoutMs: 10000, fallbackTimeoutMs: 12000 }
       );
 
       const rawText = interaction.output_text?.trim();
       if (!rawText) {
-        res.json(keywordRouteProblem(query, 'AI routing returned an empty response — using keyword routing'));
+        res.json(keywordRouteProblem(query, 'AI routing returned an empty response — using instant browser routing'));
         return;
       }
 
-      const parsed = JSON.parse(rawText) as {
+      const parsed = JSON.parse(stripJsonFences(rawText)) as {
         category?: string;
         tool?: string;
         title?: string;
@@ -820,8 +916,9 @@ Return up to 2 short, practical follow-up questions only if helpful to pre-fill 
         matched: toolId !== 'none',
         mode: 'ai',
       } satisfies ProblemFinderResult);
-    } catch {
-      res.json(keywordRouteProblem(query, 'AI routing not configured'));
+    } catch (err) {
+      console.error('problem-finder AI error:', err instanceof Error ? err.message : err);
+      res.json(keywordRouteProblem(query, 'AI routing temporarily busy — using instant browser routing.'));
     }
   });
 
@@ -854,8 +951,7 @@ Return up to 2 short, practical follow-up questions only if helpful to pre-fill 
     }
 
     try {
-      const interaction = await withTimeout(
-        ai.interactions.create({
+      const { interaction } = await runGeminiWithFallback(ai, {
         model: 'gemini-helium',
         input: JSON.stringify(fields),
         system_instruction:
@@ -885,10 +981,9 @@ Return up to 2 short, practical follow-up questions only if helpful to pre-fill 
             required: ['explanations'],
           },
         },
-      })
-      );
+      });
 
-      const parsed = JSON.parse(interaction.output_text?.trim() || '{}') as {
+      const parsed = JSON.parse(stripJsonFences(interaction.output_text?.trim() || '{}')) as {
         explanations?: Array<{ name: string; label: string; help: string; example?: string }>;
       };
       const byName = new Map<string, { name: string; label: string; help: string; example?: string }>();
@@ -907,10 +1002,11 @@ Return up to 2 short, practical follow-up questions only if helpful to pre-fill 
         mode: 'ai',
         explanations: fields.map((f) => byName.get(f.name) ?? { name: f.name, ...humanizeFieldName(f.name) }),
       });
-    } catch {
+    } catch (err) {
+      console.error('explain-pdf-fields AI error:', err instanceof Error ? err.message : err);
       res.json({
         mode: 'fallback',
-        note: 'AI field explanation not configured — showing readable field labels.',
+        note: 'AI field explanation was temporarily slow — showing readable field labels.',
         explanations: fields.map((f) => ({
           name: f.name,
           ...humanizeFieldName(f.name),
@@ -933,8 +1029,7 @@ Return up to 2 short, practical follow-up questions only if helpful to pre-fill 
     }
 
     try {
-      const interaction = await withTimeout(
-        ai.interactions.create({
+      const { interaction } = await runGeminiWithFallback(ai, {
         model: 'gemini-helium',
         input: text,
         system_instruction:
@@ -956,10 +1051,9 @@ Return up to 2 short, practical follow-up questions only if helpful to pre-fill 
             required: ['summary', 'lineItems', 'actionSteps', 'cautions', 'disclaimer'],
           },
         },
-      })
-      );
+      });
 
-      const parsed = JSON.parse(interaction.output_text?.trim() || '{}') as {
+      const parsed = JSON.parse(stripJsonFences(interaction.output_text?.trim() || '{}')) as {
         summary?: string;
         lineItems?: string[];
         actionSteps?: string[];
@@ -982,8 +1076,9 @@ Return up to 2 short, practical follow-up questions only if helpful to pre-fill 
           sanitizeText(parsed.disclaimer, 180) || 'Guidance only — not legal, financial, or official advice.',
         mode: 'ai',
       });
-    } catch {
-      res.json(localExplainBill(text, 'AI explainer not configured — showing local text breakdown.'));
+    } catch (err) {
+      console.error('explain-bill AI error:', err instanceof Error ? err.message : err);
+      res.json(localExplainBill(text, 'AI explainer was temporarily unavailable — showing local text breakdown.'));
     }
   });
 
@@ -1181,46 +1276,44 @@ Return up to 2 short, practical follow-up questions only if helpful to pre-fill 
     }
 
     try {
-      const interaction = await withTimeout(
-        ai.interactions.create({
-          model: 'gemini-helium',
-          input: JSON.stringify({
-            formFields: safeFields,
-            userProfile: profile,
-            goalNote,
-            today: new Date().toISOString().slice(0, 10),
-          }),
-          system_instruction:
-            'You are COMMONLY Form Auto-Fill Assistant. Draft accurate, concise answers to formFields strictly from userProfile and goalNote. NEVER invent facts, IDs, grades, salaries, dates, or legal claims that are not supported by userProfile or goalNote; if unknown, return empty value "" and status "needs_review" with a short plain-English reason. NEVER populate passwords, OTPs, PINs, card numbers, bank accounts, Aadhaar, PAN, SSN, or passport numbers (set status "sensitive" and value ""). Mark drafted prose answers (bio, purpose, message, reason) as "needs_review" so the user reviews them before submitting. Return one entry per field in formFields.',
-          generation_config: { thinking_level: 'low' },
-          store: false,
-          response_format: {
-            type: 'text',
-            mime_type: 'application/json',
-            schema: {
-              type: 'object',
-              properties: {
-                results: {
-                  type: 'array',
-                  items: {
-                    type: 'object',
-                    properties: {
-                      name: { type: 'string' },
-                      value: { type: 'string' },
-                      reason: { type: 'string' },
-                      status: { type: 'string', enum: ['filled', 'needs_review', 'sensitive'] },
-                    },
-                    required: ['name', 'value', 'reason', 'status'],
+      const { interaction } = await runGeminiWithFallback(ai, {
+        model: 'gemini-helium',
+        input: JSON.stringify({
+          formFields: safeFields,
+          userProfile: profile,
+          goalNote,
+          today: new Date().toISOString().slice(0, 10),
+        }),
+        system_instruction:
+          'You are COMMONLY Form Auto-Fill Assistant. Draft accurate, concise answers to formFields strictly from userProfile and goalNote. NEVER invent facts, IDs, grades, salaries, dates, or legal claims that are not supported by userProfile or goalNote; if unknown, return empty value "" and status "needs_review" with a short plain-English reason. NEVER populate passwords, OTPs, PINs, card numbers, bank accounts, Aadhaar, PAN, SSN, or passport numbers (set status "sensitive" and value ""). Mark drafted prose answers (bio, purpose, message, reason) as "needs_review" so the user reviews them before submitting. Return one entry per field in formFields.',
+        generation_config: { thinking_level: 'low' },
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              results: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    name: { type: 'string' },
+                    value: { type: 'string' },
+                    reason: { type: 'string' },
+                    status: { type: 'string', enum: ['filled', 'needs_review', 'sensitive'] },
                   },
+                  required: ['name', 'value', 'reason', 'status'],
                 },
               },
-              required: ['results'],
             },
+            required: ['results'],
           },
-        })
-      );
+        },
+      });
 
-      const parsed = JSON.parse(interaction.output_text?.trim() || '{}') as {
+      const parsed = JSON.parse(stripJsonFences(interaction.output_text?.trim() || '{}')) as {
         results?: Array<{ name: string; value: string; reason: string; status: 'filled' | 'needs_review' | 'sensitive' }>;
       };
 
@@ -1249,10 +1342,11 @@ Return up to 2 short, practical follow-up questions only if helpful to pre-fill 
           ...(SENSITIVE_FIELD_RE.test(name) ? localMap.get(name)! : aiMap.get(name) ?? localMap.get(name)!),
         })),
       });
-    } catch {
+    } catch (err) {
+      console.error('auto-fill-form AI error:', err instanceof Error ? err.message : err);
       res.json({
         mode: 'fallback',
-        note: 'Auto-filled locally using your saved profile and form goal.',
+        note: 'AI was temporarily slow — auto-filled locally using your saved profile.',
         results: fields.map((name) => ({ name, ...(localMap.get(name)!) })),
       });
     }
@@ -1340,31 +1434,29 @@ Return up to 2 short, practical follow-up questions only if helpful to pre-fill 
         return;
       }
       try {
-        const interaction = await withTimeout(
-          ai.interactions.create({
-            model: 'gemini-helium',
-            input,
-            system_instruction:
-              'Extract a concise summary, concrete decisions made, clear action items (include owner/due date if mentioned), and open questions from raw software team or client meeting notes. Do not invent facts or owners.',
-            generation_config: { thinking_level: 'low' },
-            store: false,
-            response_format: {
-              type: 'text',
-              mime_type: 'application/json',
-              schema: {
-                type: 'object',
-                properties: {
-                  summary: { type: 'string' },
-                  decisions: { type: 'array', items: { type: 'string' } },
-                  actionItems: { type: 'array', items: { type: 'string' } },
-                  openQuestions: { type: 'array', items: { type: 'string' } },
-                },
-                required: ['summary', 'decisions', 'actionItems', 'openQuestions'],
+        const { interaction } = await runGeminiWithFallback(ai, {
+          model: 'gemini-helium',
+          input,
+          system_instruction:
+            'Extract a concise summary, concrete decisions made, clear action items (include owner/due date if mentioned), and open questions from raw software team or client meeting notes. Do not invent facts or owners.',
+          generation_config: { thinking_level: 'low' },
+          store: false,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: {
+              type: 'object',
+              properties: {
+                summary: { type: 'string' },
+                decisions: { type: 'array', items: { type: 'string' } },
+                actionItems: { type: 'array', items: { type: 'string' } },
+                openQuestions: { type: 'array', items: { type: 'string' } },
               },
+              required: ['summary', 'decisions', 'actionItems', 'openQuestions'],
             },
-          })
-        );
-        const parsed = JSON.parse(interaction.output_text?.trim() || '{}');
+          },
+        });
+        const parsed = JSON.parse(stripJsonFences(interaction.output_text?.trim() || '{}'));
         res.json({
           mode: 'ai',
           summary: sanitizeText(parsed.summary, 600),
@@ -1372,7 +1464,8 @@ Return up to 2 short, practical follow-up questions only if helpful to pre-fill 
           actionItems: Array.isArray(parsed.actionItems) ? parsed.actionItems.slice(0, 12).map((s: unknown) => sanitizeText(s, 260)).filter(Boolean) : [],
           openQuestions: Array.isArray(parsed.openQuestions) ? parsed.openQuestions.slice(0, 8).map((s: unknown) => sanitizeText(s, 240)).filter(Boolean) : [],
         });
-      } catch {
+      } catch (err) {
+        console.error('company-draft meeting-notes AI error:', err instanceof Error ? err.message : err);
         res.json({ mode: 'fallback', ...localMeetingNotesExtract(input) });
       }
       return;
@@ -1384,31 +1477,29 @@ Return up to 2 short, practical follow-up questions only if helpful to pre-fill 
         return;
       }
       try {
-        const interaction = await withTimeout(
-          ai.interactions.create({
-            model: 'gemini-helium',
-            input,
-            system_instruction:
-              'Explain the pasted NDA, SLA, freelance contract, or MSA clause in calm, plain everyday English for a software founder or student. List key obligations/deadlines and practical watch-outs. Do not give legal advice; include a short guidance-only disclaimer.',
-            generation_config: { thinking_level: 'low' },
-            store: false,
-            response_format: {
-              type: 'text',
-              mime_type: 'application/json',
-              schema: {
-                type: 'object',
-                properties: {
-                  summary: { type: 'string' },
-                  obligations: { type: 'array', items: { type: 'string' } },
-                  watchOuts: { type: 'array', items: { type: 'string' } },
-                  disclaimer: { type: 'string' },
-                },
-                required: ['summary', 'obligations', 'watchOuts', 'disclaimer'],
+        const { interaction } = await runGeminiWithFallback(ai, {
+          model: 'gemini-helium',
+          input,
+          system_instruction:
+            'Explain the pasted NDA, SLA, freelance contract, or MSA clause in calm, plain everyday English for a software founder or student. List key obligations/deadlines and practical watch-outs. Do not give legal advice; include a short guidance-only disclaimer.',
+          generation_config: { thinking_level: 'low' },
+          store: false,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: {
+              type: 'object',
+              properties: {
+                summary: { type: 'string' },
+                obligations: { type: 'array', items: { type: 'string' } },
+                watchOuts: { type: 'array', items: { type: 'string' } },
+                disclaimer: { type: 'string' },
               },
+              required: ['summary', 'obligations', 'watchOuts', 'disclaimer'],
             },
-          })
-        );
-        const parsed = JSON.parse(interaction.output_text?.trim() || '{}');
+          },
+        });
+        const parsed = JSON.parse(stripJsonFences(interaction.output_text?.trim() || '{}'));
         res.json({
           mode: 'ai',
           summary: sanitizeText(parsed.summary, 600),
@@ -1416,7 +1507,8 @@ Return up to 2 short, practical follow-up questions only if helpful to pre-fill 
           watchOuts: Array.isArray(parsed.watchOuts) ? parsed.watchOuts.slice(0, 8).map((s: unknown) => sanitizeText(s, 260)).filter(Boolean) : [],
           disclaimer: sanitizeText(parsed.disclaimer, 200) || 'Guidance only — not legal advice.',
         });
-      } catch {
+      } catch (err) {
+        console.error('company-draft nda-explainer AI error:', err instanceof Error ? err.message : err);
         res.json({ mode: 'fallback', ...localNdaExplain(input) });
       }
       return;
@@ -1444,17 +1536,16 @@ Return up to 2 short, practical follow-up questions only if helpful to pre-fill 
         return;
       }
       try {
-        const interaction = await withTimeout(
-          ai.interactions.create({
-            model: 'gemini-helium',
-            input,
-            system_instruction: promptInstruction,
-            generation_config: { thinking_level: 'low' },
-            store: false,
-          })
-        );
+        const { interaction } = await runGeminiWithFallback(ai, {
+          model: 'gemini-helium',
+          input,
+          system_instruction: promptInstruction,
+          generation_config: { thinking_level: 'low' },
+          store: false,
+        });
         res.json({ mode: 'ai', draft: sanitizeText(interaction.output_text, 4500) || input });
-      } catch {
+      } catch (err) {
+        console.error(`company-draft ${task} AI error:`, err instanceof Error ? err.message : err);
         res.json({ mode: 'fallback', draft: input });
       }
       return;
@@ -1566,29 +1657,24 @@ The user is currently viewing route: ${currentRoute}.`;
       },
     };
 
-    const callAssistantModel = async (model: string, timeoutMs: number) =>
-      withTimeout(
-        ai.interactions.create({
-          model,
+    try {
+      const { interaction, model: usedModel } = await runGeminiWithFallback(
+        ai,
+        {
+          model: 'gemini-3.5-flash-lite',
           input: transcript,
           system_instruction: systemInstruction,
           generation_config: { thinking_level: 'minimal' },
           store: false,
           response_format: responseSchema,
-        }),
-        timeoutMs
+        },
+        {
+          fallbackModel: 'gemini-helium',
+          fallbackThinkingLevel: 'low',
+          primaryTimeoutMs: 14000,
+          fallbackTimeoutMs: 22000,
+        }
       );
-
-    try {
-      let usedModel = 'gemini-3.5-flash-lite';
-      let interaction;
-      try {
-        interaction = await callAssistantModel('gemini-3.5-flash-lite', 18000);
-      } catch (primaryErr) {
-        console.warn('Commonly AI primary model failed, retrying with fallback model:', primaryErr);
-        usedModel = 'gemini-helium';
-        interaction = await callAssistantModel('gemini-helium', 25000);
-      }
 
       const rawText = interaction.output_text?.trim();
       if (!rawText) {
@@ -1596,10 +1682,15 @@ The user is currently viewing route: ${currentRoute}.`;
         return;
       }
 
-      const parsed = JSON.parse(rawText) as {
+      let parsed: {
         reply?: string;
         suggestedActions?: Array<{ label?: string; route?: string; tab?: string }>;
       };
+      try {
+        parsed = JSON.parse(stripJsonFences(rawText));
+      } catch {
+        parsed = { reply: rawText, suggestedActions: [] };
+      }
 
       const reply = sanitizeText(parsed.reply, 2400);
       if (!reply) {
@@ -1622,10 +1713,9 @@ The user is currently viewing route: ${currentRoute}.`;
 
       res.json({ reply, suggestedActions, model: usedModel });
     } catch (err) {
-      console.error('Commonly AI assistant error:', err);
-      res.status(502).json({
-        error: 'Commonly AI timed out. Please try again in a moment.',
-      });
+      console.error('Commonly AI assistant error:', err instanceof Error ? err.message : err);
+      const { status, message } = describeGeminiError(err);
+      res.status(status).json({ error: message });
     }
   });
 

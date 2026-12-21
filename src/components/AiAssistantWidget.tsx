@@ -309,7 +309,7 @@ export function AiAssistantWidget({ currentRoute, onNavigate }: AiAssistantWidge
           type="button"
           onClick={() => setOpen(true)}
           aria-label="Open Commonly AI Assistant"
-          className="cartoon-pop inline-flex min-h-[48px] items-center gap-2 rounded-2xl border-2 border-neutral-950 bg-neutral-950 px-4 text-sm font-bold text-white shadow-[4px_4px_0_#E11D48] hover:bg-[#1D4ED8] hover:border-[#1D4ED8] dark:border-white dark:bg-white dark:text-neutral-950 dark:shadow-[4px_4px_0_#E11D48] dark:hover:bg-[#E11D48] dark:hover:border-[#E11D48] dark:hover:text-white"
+          className="inline-flex min-h-[48px] items-center gap-2 rounded-2xl border border-neutral-950 bg-neutral-950 px-4 text-sm font-bold text-white transition-[transform,background-color,border-color,box-shadow] duration-150 ease-out hover:border-neutral-800 hover:bg-neutral-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2563EB] active:scale-[0.97] active:border-[#2563EB] active:bg-[#2563EB] active:text-white active:shadow-[0_0_20px_rgba(37,99,235,0.6)] dark:border-white dark:bg-white dark:text-neutral-950 dark:hover:border-neutral-100 dark:hover:bg-neutral-100 dark:focus-visible:outline-[#60A5FA] dark:active:border-[#60A5FA] dark:active:bg-[#60A5FA] dark:active:text-neutral-950 dark:active:shadow-[0_0_22px_rgba(96,165,250,0.65)]"
         >
           <Sparkles className="h-4 w-4" aria-hidden="true" />
           <span>Ask AI</span>

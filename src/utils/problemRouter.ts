@@ -1001,7 +1001,7 @@ export async function resolveProblem(
   // unless running in Auto mode — still try AI only if endpoint exists and respond within 6s.
   const endpoint = `${apiBase}/api/problem-finder`;
   const controller = new AbortController();
-  const timeoutId = globalThis.setTimeout(() => controller.abort(), 6000);
+  const timeoutId = globalThis.setTimeout(() => controller.abort(), 16000);
 
   try {
     const response = await fetch(endpoint, {

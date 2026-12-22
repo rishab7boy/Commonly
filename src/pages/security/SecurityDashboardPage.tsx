@@ -238,17 +238,17 @@ export function SecurityDashboardPage({
           <div className="flex items-center gap-3">
             <button
               type="button"
-              onClick={() => onNavigate('/security/audit')}
+              onClick={() => onNavigate('/security/repositories')}
               className="font-semibold underline underline-offset-2 whitespace-nowrap"
             >
-              Manage sample data
+              Scan a real repo
             </button>
             <button
               type="button"
-              onClick={() => onNavigate('/security/integrations')}
+              onClick={() => onNavigate('/security/audit')}
               className="font-semibold underline underline-offset-2 whitespace-nowrap"
             >
-              Connect GitHub
+              Clear sample data
             </button>
           </div>
         </div>

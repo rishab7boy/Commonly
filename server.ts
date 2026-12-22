@@ -1609,8 +1609,13 @@ Return up to 2 short, practical follow-up questions only if helpful to pre-fill 
     '/security/assistant',
     '/security/scans',
     '/security/reports',
+    '/security/documents',
+    '/security/compliance',
+    '/security/digest',
+    '/security/audit',
     '/security/team',
     '/security/integrations',
+    '/security/settings',
     '/workspace',
     '/forms',
     '/documents',
@@ -1618,6 +1623,8 @@ Return up to 2 short, practical follow-up questions only if helpful to pre-fill 
     '/calculators',
     '/everyday-help',
     '/intro',
+    '/poster',
+    '/trust',
     '/auth',
   ]);
 
@@ -1646,6 +1653,57 @@ Return up to 2 short, practical follow-up questions only if helpful to pre-fill 
 
     const currentRoute = sanitizeText(req.body?.currentRoute, 80) || '/';
 
+    // Instant 0ms fast-path for simple theme / navigation commands
+    const latestNorm = messages[messages.length - 1].text
+      .trim()
+      .toLowerCase()
+      .replace(/[.!?]+$/g, '')
+      .replace(/\s+/g, ' ');
+    if (latestNorm && !latestNorm.includes(' and ') && !latestNorm.includes(',')) {
+      if (/^(switch|change|turn|set)\s+(to\s+|on\s+|the\s+theme\s+to\s+)?dark(\s+mode|\s+theme)?$|^dark mode$/.test(latestNorm)) {
+        res.json({
+          reply: 'Switched to dark mode.',
+          suggestedActions: [],
+          clientActions: [{ type: 'set_theme', theme: 'dark' }],
+          executedActions: [{ tool: 'set_theme', label: 'Switch theme', status: 'ok', summary: 'Switched to dark mode' }],
+          model: 'instant-action',
+        });
+        return;
+      }
+      if (/^(switch|change|turn|set)\s+(to\s+|on\s+|the\s+theme\s+to\s+)?light(\s+mode|\s+theme)?$|^light mode$/.test(latestNorm)) {
+        res.json({
+          reply: 'Switched to light mode.',
+          suggestedActions: [],
+          clientActions: [{ type: 'set_theme', theme: 'light' }],
+          executedActions: [{ tool: 'set_theme', label: 'Switch theme', status: 'ok', summary: 'Switched to light mode' }],
+          model: 'instant-action',
+        });
+        return;
+      }
+      const quickNavs: Array<{ re: RegExp; route: string; label: string }> = [
+        { re: /^(open|go to|show|take me to)\s+(the\s+)?trust\s*center$/, route: '/trust', label: 'Trust Center' },
+        { re: /^(open|go to|show|take me to)\s+(the\s+)?(day\s*1\s*)?poster$/, route: '/poster', label: 'Day 1 Poster' },
+        { re: /^(open|go to|show|take me to)\s+(the\s+)?workspace$/, route: '/workspace', label: 'Document Workspace' },
+        { re: /^(open|go to|show|take me to)\s+(the\s+)?forms?$/, route: '/forms', label: 'Forms' },
+        { re: /^(open|go to|show|take me to)\s+(the\s+)?calculators?$/, route: '/calculators', label: 'Calculators' },
+        { re: /^(open|go to|show|take me to)\s+(the\s+)?tools?$/, route: '/tools', label: 'PDF & Image Tools' },
+        { re: /^(open|go to|show|take me to)\s+(the\s+)?(intro|intro video)$/, route: '/intro', label: 'Intro Video' },
+        { re: /^(open|go to|show|take me to)\s+(the\s+)?home(\s+page)?$/, route: '/', label: 'Home' },
+        { re: /^(open|go to|show|take me to)\s+(the\s+)?(sign\s*in|login|auth)$/, route: '/auth', label: 'Sign In' },
+      ];
+      const matchedNav = quickNavs.find((n) => n.re.test(latestNorm));
+      if (matchedNav) {
+        res.json({
+          reply: `Opened ${matchedNav.label}.`,
+          suggestedActions: [{ label: `Open ${matchedNav.label}`, route: matchedNav.route }],
+          clientActions: [{ type: 'navigate', route: matchedNav.route, label: matchedNav.label }],
+          executedActions: [{ tool: 'navigate_to_page', label: 'Open page', status: 'ok', summary: matchedNav.label }],
+          model: 'instant-action',
+        });
+        return;
+      }
+    }
+
     const ai = getGeminiClient();
     if (!ai) {
       res.status(503).json({
@@ -1657,18 +1715,24 @@ Return up to 2 short, practical follow-up questions only if helpful to pre-fill 
     const systemInstruction = `You are Commonly AI, the helpful, practical built-in assistant for COMMONLY (always identify yourself simply as "Commonly AI" for "COMMONLY").
 Your job is to help visitors, teams, and engineers:
 - Pick the right built-in tool inside COMMONLY and guide them step by step.
-- Answer everyday questions about PRDs, invoices, proposals, meeting notes, NDAs, SOPs, form auto-fill, PDF tools, calculators, or repository risk tracking (Trivy + OSV).
+- Perform immediate UI actions when asked by returning clientActions:
+  * To navigate directly when the user asks to open/go to a page: { "type": "navigate", "route": "<exact route>", "tab": "<optional tab>", "label": "<short label>" }.
+  * To switch light/dark theme when asked: { "type": "set_theme", "theme": "dark" | "light" }.
+- Answer everyday questions about PRDs, invoices, proposals, meeting notes, NDAs, SOPs, form auto-fill, PDF tools, calculators, or live repository scanning (GitHub + OSV.dev + secret/config checks).
+- If a signed-out visitor asks to scan repos, manage findings, generate saved reports, or clear sample data, let them know to sign in first at "/auth" so you can run those workspace actions under their role.
 - Help troubleshoot sign-in issues clearly (e.g., for Firebase auth/unauthorized-domain, tell them to add their preview hostname to Firebase Authentication -> Settings -> Authorized domains; for blocked popups, suggest Email/Password sign-in).
 - Keep answers concise, warm, plain-language, and practical (usually 2-6 sentences or short bullet points). No markdown asterisks or giant essays.
 - NEVER ask users to paste passwords, API keys, OTPs, or private keys.
-- Only include suggestedActions using these exact routes: "/", "/security", "/security/repositories", "/security/findings", "/security/assistant", "/security/scans", "/security/reports", "/workspace", "/forms", "/documents", "/tools", "/calculators", "/everyday-help", "/intro", "/auth". Return 0-2 relevant actions with exact matching route (and optional tab):
+- Only include suggestedActions and navigate clientActions using these exact routes: "/", "/security", "/security/repositories", "/security/findings", "/security/assistant", "/security/scans", "/security/reports", "/security/documents", "/security/compliance", "/security/digest", "/security/audit", "/security/team", "/security/integrations", "/security/settings", "/workspace", "/forms", "/documents", "/tools", "/calculators", "/everyday-help", "/intro", "/poster", "/trust", "/auth". Return 0-2 relevant suggestedActions:
   * Client invoices, proposals/SOW, PRDs, meeting notes, NDAs, SOPs, bug reports, release checklists, HR docs, support replies, vendor matrix -> route "/workspace" (tabs: invoice, proposal, prd, meeting, nda, sop, bug, release, hr, support, vendor)
   * Form auto-fill, blank fillable PDF, scholarship letter -> route "/forms" (tabs: assistant, upload, scholarship)
   * Resumes, cover letters, formal application letters -> route "/documents" (tabs: resume, cover, application)
   * Image to PDF, merge/compress PDF, image resize -> route "/tools" (tabs: img-to-pdf, merge, compress, resize)
   * Target CGPA, SGPA, percentage, attendance, study planner -> route "/calculators" (tabs: target, sgpa, cgpa, percentage, attendance, study)
   * Complaint/refund/warranty letters, bill explainer -> route "/everyday-help"
-  * Risk dashboard, repos, Trivy/OSV scans, findings, reports -> route "/security" (or "/security/repositories", "/security/findings", "/security/scans", "/security/reports", "/security/assistant")
+  * Risk dashboard, repos, live scans, findings, reports, documents, compliance, digest, audit -> route "/security" (or matching "/security/*" page)
+  * Trust Center -> route "/trust"
+  * Day 1 Poster -> route "/poster"
   * Intro video (42s MP4) -> route "/intro"
   * Sign in / create account -> route "/auth"
 
@@ -1696,6 +1760,20 @@ The user is currently viewing route: ${currentRoute}.`;
                 tab: { type: 'string' },
               },
               required: ['label', 'route'],
+            },
+          },
+          clientActions: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                type: { type: 'string', enum: ['navigate', 'set_theme'] },
+                route: { type: 'string' },
+                tab: { type: 'string' },
+                label: { type: 'string' },
+                theme: { type: 'string', enum: ['light', 'dark'] },
+              },
+              required: ['type'],
             },
           },
         },
@@ -1731,11 +1809,12 @@ The user is currently viewing route: ${currentRoute}.`;
       let parsed: {
         reply?: string;
         suggestedActions?: Array<{ label?: string; route?: string; tab?: string }>;
+        clientActions?: Array<{ type?: string; route?: string; tab?: string; label?: string; theme?: string }>;
       };
       try {
         parsed = JSON.parse(stripJsonFences(rawText));
       } catch {
-        parsed = { reply: rawText, suggestedActions: [] };
+        parsed = { reply: rawText, suggestedActions: [], clientActions: [] };
       }
 
       const reply = sanitizeText(parsed.reply, 2400);
@@ -1757,7 +1836,32 @@ The user is currently viewing route: ${currentRoute}.`;
             .slice(0, 3)
         : [];
 
-      res.json({ reply, suggestedActions, model: usedModel });
+      const clientActions = Array.isArray(parsed.clientActions)
+        ? parsed.clientActions
+            .map((a) => {
+              if (a?.type === 'set_theme' && (a.theme === 'light' || a.theme === 'dark')) {
+                return { type: 'set_theme' as const, theme: a.theme };
+              }
+              if (a?.type === 'navigate') {
+                const route = sanitizeText(a.route, 80);
+                if (!ASSISTANT_ALLOWED_ROUTES.has(route)) return null;
+                const tab = sanitizeText(a.tab, 40) || undefined;
+                const label = sanitizeText(a.label, 48) || undefined;
+                return { type: 'navigate' as const, route, ...(tab ? { tab } : {}), ...(label ? { label } : {}) };
+              }
+              return null;
+            })
+            .filter((a): a is NonNullable<typeof a> => a !== null)
+            .slice(0, 3)
+        : [];
+
+      const executedActions = clientActions.map((a) =>
+        a.type === 'set_theme'
+          ? { tool: 'set_theme', label: 'Switch theme', status: 'ok' as const, summary: `Switched to ${a.theme} mode` }
+          : { tool: 'navigate_to_page', label: 'Open page', status: 'ok' as const, summary: `Opened ${a.label || a.route}` }
+      );
+
+      res.json({ reply, suggestedActions, clientActions, executedActions, model: usedModel });
     } catch (err) {
       console.error('Commonly AI assistant error:', err instanceof Error ? err.message : err);
       const { status, message } = describeGeminiError(err);

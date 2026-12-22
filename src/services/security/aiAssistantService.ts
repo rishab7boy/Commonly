@@ -170,28 +170,28 @@ STRICT GROUNDING RULES:
     },
   };
 
-  let model = 'gemini-helium';
+  let model = 'gemini-3.5-flash-lite';
 
   try {
     let interaction;
     try {
       interaction = await withTimeout(
         ai.interactions.create({
-          model: 'gemini-helium',
-          generation_config: { thinking_level: 'low' },
+          model: 'gemini-3.5-flash-lite',
+          generation_config: { thinking_level: 'minimal' },
           ...requestPayload,
         }),
-        20000
+        12000
       );
     } catch (primaryErr) {
       console.warn(
         'Security AI primary model failed, retrying with fallback:',
         primaryErr instanceof Error ? primaryErr.message : primaryErr
       );
-      model = 'gemini-3.5-flash-lite';
+      model = 'gemini-helium';
       interaction = await withTimeout(
         ai.interactions.create({
-          model: 'gemini-3.5-flash-lite',
+          model: 'gemini-helium',
           generation_config: { thinking_level: 'minimal' },
           ...requestPayload,
         }),

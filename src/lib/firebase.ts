@@ -5,6 +5,7 @@ import {
   GoogleAuthProvider,
   isSignInWithEmailLink,
   OAuthProvider,
+  reauthenticateWithPopup,
   RecaptchaVerifier,
   sendPasswordResetEmail,
   sendSignInLinkToEmail,
@@ -14,6 +15,8 @@ import {
   signInWithPopup,
   signOut,
   type ConfirmationResult,
+  type User,
+  type UserCredential,
 } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
 import { getApiUrl } from './apiBase';
@@ -44,6 +47,43 @@ export const signInWithApple = () => signInWithPopup(auth, appleAuthProvider);
 export const signInAsGuest = () => signInAnonymously(auth);
 export const resetPassword = (email: string) => sendPasswordResetEmail(auth, email.trim());
 export const logOut = () => signOut(auth);
+
+export function getGithubProviderUid(user: User | null): string | null {
+  if (!user) return null;
+  const match = user.providerData.find((p) => p.providerId === 'github.com');
+  return match?.uid && /^\d{1,20}$/.test(match.uid) ? match.uid : null;
+}
+
+export function extractGithubAccessToken(cred: UserCredential): string | null {
+  try {
+    return GithubAuthProvider.credentialFromResult(cred)?.accessToken ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Prompts GitHub OAuth to grant access to repositories (in-memory only, never saved to storage or DB).
+ * Uses `repo` when includePrivate is true (GitHub's classic scope required to read private repos).
+ */
+export async function authorizeGithubReposPopup(
+  includePrivate = true
+): Promise<{ user: User; accessToken: string | null }> {
+  const provider = new GithubAuthProvider();
+  provider.addScope('read:user');
+  provider.addScope('user:email');
+  provider.addScope(includePrivate ? 'repo' : 'public_repo');
+  const current = auth.currentUser;
+  const hasGithubLinked = Boolean(current?.providerData.some((p) => p.providerId === 'github.com'));
+  const cred =
+    current && hasGithubLinked
+      ? await reauthenticateWithPopup(current, provider)
+      : await signInWithPopup(auth, provider);
+  return {
+    user: cred.user,
+    accessToken: extractGithubAccessToken(cred),
+  };
+}
 
 const EMAIL_LINK_STORAGE_KEY = 'commonly_email_link_address';
 

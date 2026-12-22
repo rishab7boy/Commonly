@@ -17,6 +17,7 @@ interface IntegrationsData {
     trivyBinary: string;
     osvAvailable: boolean;
     osvBinary: string;
+    liveScannerAvailable?: boolean;
   };
   installations: Array<{
     id: number;
@@ -168,12 +169,17 @@ export function IntegrationsPage({
 
         <div className="rounded-2xl border border-neutral-200 bg-white p-6 space-y-3 dark:border-neutral-800 dark:bg-[#0F172A]">
           <h2 className="text-base font-bold text-neutral-950 dark:text-white">
-            Isolated Security Scanners
+            Security Scanners
           </h2>
-          {readinessRow('Trivy Scanner', data.scanners.trivyAvailable, `Binary path: ${data.scanners.trivyBinary}`)}
-          {readinessRow('OSV-Scanner', data.scanners.osvAvailable, `Binary path: ${data.scanners.osvBinary}`)}
+          {readinessRow(
+            'Built-in Live Scanner (GitHub + OSV.dev)',
+            data.scanners.liveScannerAvailable !== false,
+            'Ready — scans real repos over HTTPS for CVEs, leaked secrets, and misconfigurations with no CLI setup'
+          )}
+          {readinessRow('Trivy CLI (optional)', data.scanners.trivyAvailable, `Binary path: ${data.scanners.trivyBinary}`)}
+          {readinessRow('OSV-Scanner CLI (optional)', data.scanners.osvAvailable, `Binary path: ${data.scanners.osvBinary}`)}
           <p className="text-xs text-neutral-500 dark:text-neutral-400 pt-1">
-            Scanners run with <code className="font-mono">execFile</code> (<code className="font-mono">shell: false</code>) in isolated temp directories with <code className="font-mono">core.hooksPath=/dev/null</code>. Customer repository build or install scripts are never executed.
+            When CLI binaries are absent, Commonly automatically runs its built-in live scanner using the GitHub REST API and Google OSV.dev. You can also upload Trivy/OSV JSON output from CI. Customer code is never executed.
           </p>
         </div>
       </div>

@@ -31,6 +31,7 @@ import {
   askSecurityAssistant,
   isAiProviderConfigured,
 } from '../services/security/aiAssistantService.ts';
+import { runCommonlyAgent } from '../services/security/commonlyAgentService.ts';
 import {
   getGitHubAppConfig,
   verifyGitHubWebhookSignature,
@@ -39,6 +40,7 @@ import {
   detectScannerBinaries,
   type RepoScanContext,
 } from '../services/security/scannerNormalizer.ts';
+import { listGitHubUserRepositories } from '../services/security/liveRepoScanner.ts';
 import {
   buildAndSaveReport,
   connectGitHubInstallationForOrg,
@@ -524,7 +526,16 @@ export function createSecurityApiRouter(): Router {
   // Connect a public GitHub repository URL or custom repo record cleanly (without pretending GitHub OAuth)
   router.post('/repositories/connect-public', requireAuth, requireOrgMembership, requireSecurityLeadOrAdmin, async (req: AuthRequest, res) => {
     const fullName = sanitizePlainText(req.body?.fullName, 160).replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$/i, '');
-    if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(fullName)) {
+    const [ownerPart, repoPart] = fullName.split('/');
+    if (
+      !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(fullName) ||
+      !ownerPart ||
+      !repoPart ||
+      ownerPart === '.' ||
+      ownerPart === '..' ||
+      repoPart === '.' ||
+      repoPart === '..'
+    ) {
       res.status(400).json({ error: 'Please provide a valid owner/repository name (e.g. vercel/next.js).' });
       return;
     }
@@ -538,6 +549,7 @@ export function createSecurityApiRouter(): Router {
       ? String(req.body.businessCriticality)
       : 'high';
     const internetExposed = req.body?.internetExposed !== false;
+    const visibility = req.body?.visibility === 'private' ? 'private' : 'public';
 
     const [repo] = await db
       .insert(repositories)
@@ -546,7 +558,7 @@ export function createSecurityApiRouter(): Router {
         name,
         fullName,
         defaultBranch,
-        visibility: 'public',
+        visibility,
         environment,
         businessCriticality: criticality,
         internetExposed,
@@ -557,6 +569,7 @@ export function createSecurityApiRouter(): Router {
         target: [repositories.orgId, repositories.fullName],
         set: {
           defaultBranch,
+          visibility,
           environment,
           businessCriticality: criticality,
           internetExposed,
@@ -571,13 +584,30 @@ export function createSecurityApiRouter(): Router {
       orgId: req.orgContext!.orgId,
       actorUserId: req.authContext!.userId,
       actorEmail: req.authContext!.email,
-      action: 'repository.connected_public',
+      action: visibility === 'private' ? 'repository.connected_github' : 'repository.connected_public',
       resourceType: 'repository',
       resourceId: repo.id,
-      details: { fullName },
+      details: { fullName, visibility },
     });
 
     res.status(201).json({ repository: repo });
+  });
+
+  // List signed-in user's real GitHub repos (public via numeric GitHub UID, or public+private via ephemeral OAuth token)
+  router.post('/github/my-repos', requireAuth, requireOrgMembership, async (req: AuthRequest, res) => {
+    const rawToken = typeof req.body?.githubToken === 'string' ? req.body.githubToken.trim() : '';
+    const githubToken = rawToken ? rawToken.slice(0, 200) : undefined;
+    const rawUserId = typeof req.body?.githubUserId === 'string' ? req.body.githubUserId.trim() : '';
+    const githubUserId = /^\d{1,20}$/.test(rawUserId) ? rawUserId : undefined;
+
+    try {
+      const result = await listGitHubUserRepositories({ githubToken, githubUserId });
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Could not load GitHub repositories.',
+      });
+    }
   });
 
   // Disconnect repository (revocable access)
@@ -632,6 +662,9 @@ export function createSecurityApiRouter(): Router {
       return;
     }
 
+    const rawToken = typeof req.body?.githubToken === 'string' ? req.body.githubToken.trim() : '';
+    const githubToken = rawToken ? rawToken.slice(0, 200) : undefined;
+
     const job = await triggerRealOrImportedScan({
       orgId: req.orgContext!.orgId,
       repositoryId: repoId,
@@ -640,6 +673,7 @@ export function createSecurityApiRouter(): Router {
       trigger: 'manual',
       trivyJson: req.body?.trivyJson,
       osvJson: req.body?.osvJson,
+      githubToken,
     });
 
     res.json({ scanJob: job });
@@ -658,7 +692,10 @@ export function createSecurityApiRouter(): Router {
 
     res.json({
       githubApp: getGitHubAppConfig(),
-      scanners,
+      scanners: {
+        ...scanners,
+        liveScannerAvailable: true,
+      },
       installations,
     });
   });
@@ -1121,6 +1158,57 @@ export function createSecurityApiRouter(): Router {
         return;
       }
       res.status(500).json({ error: 'Unable to process AI assistant request.' });
+    }
+  });
+
+  // Action-taking Commonly AI Agent (server-side Gemini function calling + strict RBAC)
+  router.post('/assistant/agent', requireAuth, requireOrgMembership, async (req: AuthRequest, res) => {
+    const rawMessages = req.body?.messages;
+    if (!Array.isArray(rawMessages) || rawMessages.length === 0) {
+      res.status(400).json({ error: 'Please enter a message for Commonly AI.' });
+      return;
+    }
+
+    const messages = rawMessages
+      .slice(-12)
+      .map((m: unknown) => {
+        if (!m || typeof m !== 'object') return null;
+        const rec = m as { role?: unknown; text?: unknown };
+        const role = rec.role === 'assistant' ? 'assistant' : 'user';
+        const text = sanitizePlainText(rec.text, 1200);
+        return text ? { role, text } : null;
+      })
+      .filter((m): m is { role: 'user' | 'assistant'; text: string } => m !== null);
+
+    if (messages.length === 0 || messages[messages.length - 1].role !== 'user') {
+      res.status(400).json({ error: 'The latest message must be from the user.' });
+      return;
+    }
+
+    const currentRoute = sanitizePlainText(req.body?.currentRoute, 80) || '/';
+    const rawToken = typeof req.body?.githubToken === 'string' ? req.body.githubToken.trim() : '';
+    const githubToken = rawToken ? rawToken.slice(0, 200) : undefined;
+    const rawUid = typeof req.body?.githubUserId === 'string' ? req.body.githubUserId.trim() : '';
+    const githubUserId = /^\d{1,20}$/.test(rawUid) ? rawUid : undefined;
+
+    try {
+      const result = await runCommonlyAgent({
+        orgId: req.orgContext!.orgId,
+        userId: req.authContext!.userId,
+        userEmail: req.authContext!.email,
+        role: normalizeWorkspaceRole(req.orgContext!.role),
+        currentRoute,
+        messages,
+        githubToken,
+        githubUserId,
+      });
+      res.json(result);
+    } catch (err) {
+      if (err instanceof AiUnavailableError) {
+        res.status(503).json({ error: err.message });
+        return;
+      }
+      res.status(500).json({ error: 'Unable to run Commonly AI agent right now.' });
     }
   });
 

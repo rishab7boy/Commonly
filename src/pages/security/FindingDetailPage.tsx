@@ -375,18 +375,22 @@ export function FindingDetailPage({
 
   const handleVerifyRescan = async () => {
     if (!finding) return;
+    if (finding.isDemo) {
+      onToast('This is a sample placeholder finding. Add a real GitHub repo on Repositories to run a live verification scan.', 'info');
+      return;
+    }
     setBusy(true);
     try {
       const res = await apiFetch(`/api/security/repositories/${finding.repositoryId}/scan`, {
         method: 'POST',
-        body: JSON.stringify({ mode: finding.isDemo ? 'demo' : 'real' }),
+        body: JSON.stringify({ mode: 'real' }),
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Rescan failed.');
       onToast(
         json.scanJob?.status === 'failed'
           ? json.scanJob.errorMessage || 'Verification scan failed.'
-          : 'Verification scan completed.',
+          : 'Live verification scan completed.',
         json.scanJob?.status === 'failed' ? 'error' : 'success'
       );
       await load();

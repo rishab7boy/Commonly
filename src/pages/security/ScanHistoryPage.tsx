@@ -94,15 +94,31 @@ export function ScanHistoryPage({
                 </tr>
               ) : (
                 scans.map((s) => {
-                  let summaryObj: Record<string, unknown> = {};
+                  let summaryObj: {
+                    mode?: string;
+                    totalFindings?: number;
+                    critical?: number;
+                    high?: number;
+                    medium?: number;
+                    low?: number;
+                    stats?: {
+                      packagesChecked?: number;
+                      filesScanned?: number;
+                    };
+                  } = {};
                   try {
                     summaryObj = JSON.parse(s.summaryJson || '{}');
                   } catch {
                     summaryObj = {};
                   }
+                  const scannerLabel =
+                    summaryObj.mode === 'live' ? 'Live (GitHub + OSV.dev)' : s.scanner;
+                  const statsPart = summaryObj.stats
+                    ? `${summaryObj.stats.packagesChecked ?? 0} pkgs · ${summaryObj.stats.filesScanned ?? 0} files · `
+                    : '';
                   const summaryLabel = s.errorMessage
                     ? s.errorMessage
-                    : `Total ${summaryObj.totalFindings ?? 0} (C:${summaryObj.critical ?? 0}, H:${summaryObj.high ?? 0}, M:${summaryObj.medium ?? 0}, L:${summaryObj.low ?? 0})`;
+                    : `${statsPart}Total ${summaryObj.totalFindings ?? 0} (C:${summaryObj.critical ?? 0}, H:${summaryObj.high ?? 0}, M:${summaryObj.medium ?? 0}, L:${summaryObj.low ?? 0})`;
 
                   return (
                     <tr key={s.id} className="hover:bg-neutral-50 dark:hover:bg-neutral-900/40">
@@ -118,7 +134,7 @@ export function ScanHistoryPage({
                           {s.repoFullName}
                         </button>
                       </td>
-                      <td className="px-4 py-3 font-mono">{s.scanner}</td>
+                      <td className="px-4 py-3 font-mono">{scannerLabel}</td>
                       <td className="px-4 py-3 capitalize">{s.trigger}</td>
                       <td className="px-4 py-3"><StatusTag status={s.status} /></td>
                       <td className="px-4 py-3 font-mono tabular-nums">

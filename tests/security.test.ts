@@ -16,6 +16,7 @@ import {
 import { verifyGitHubWebhookSignature } from '../src/services/security/githubService.ts';
 import { buildTicketDraft, suggestPlaybookForFinding } from '../src/services/security/playbooks.ts';
 import { matchQuestionToLibrary } from '../src/services/security/questionnaireMatcher.ts';
+import { listGitHubUserRepositories, runLiveGitHubAndOsvScan } from '../src/services/security/liveRepoScanner.ts';
 
 test('secretRedactor strips GitHub tokens, AWS keys, PEM keys, and DB URIs', () => {
   const sample = [
@@ -275,4 +276,32 @@ test('playbooks suggest appropriate checklist and generate stub ticket markdown'
   assert.ok(draft.title.includes('[CRITICAL]'));
   assert.ok(draft.bodyMarkdown.includes('Rotate the credential'));
   assert.ok(draft.stubNotice.toLowerCase().includes('coming soon'));
+});
+
+test('runLiveGitHubAndOsvScan rejects invalid and traversal repository names', async () => {
+  const baseCtx = {
+    environment: 'production' as const,
+    internetExposed: true,
+    businessCriticality: 'high' as const,
+  };
+  await assert.rejects(
+    () => runLiveGitHubAndOsvScan({ repoCtx: { ...baseCtx, repoFullName: '../secret' }, branch: 'main' }),
+    /Invalid repository name/
+  );
+  await assert.rejects(
+    () => runLiveGitHubAndOsvScan({ repoCtx: { ...baseCtx, repoFullName: 'owner/..' }, branch: 'main' }),
+    /Invalid repository name/
+  );
+  await assert.rejects(
+    () => runLiveGitHubAndOsvScan({ repoCtx: { ...baseCtx, repoFullName: 'http://evil.com/repo' }, branch: 'main' }),
+    /Invalid repository name/
+  );
+});
+
+test('listGitHubUserRepositories rejects invalid numeric GitHub IDs and missing credentials', async () => {
+  await assert.rejects(() => listGitHubUserRepositories({}), /Sign in with GitHub/);
+  await assert.rejects(
+    () => listGitHubUserRepositories({ githubUserId: 'abc-not-a-number' }),
+    /Invalid GitHub user ID/
+  );
 });

@@ -19,8 +19,11 @@ import {
 import {
   auth,
   authFetch,
+  authorizeGithubReposPopup,
   completeMagicLinkSignIn,
+  extractGithubAccessToken,
   getFriendlyAuthError,
+  getGithubProviderUid,
   logOut,
   resetPassword,
   sendMagicLink,
@@ -96,10 +99,14 @@ interface SecurityAuthContextValue {
   activeOrg: SecurityOrgSummary | null;
   capabilities: SecurityCapabilities | null;
   authError: string | null;
+  githubAccessToken: string | null;
+  githubUserId: string | null;
   clearAuthError: () => void;
   refreshProfile: () => Promise<void>;
   signInGoogle: () => Promise<void>;
   signInGithub: () => Promise<void>;
+  connectGithubRepos: (includePrivate?: boolean) => Promise<string | null>;
+  clearGithubAccessToken: () => void;
   signInMicrosoft: () => Promise<void>;
   signInApple: () => Promise<void>;
   signInGuest: () => Promise<void>;
@@ -127,6 +134,8 @@ export function SecurityAuthProvider({ children }: { children: ReactNode }) {
   const [activeOrg, setActiveOrg] = useState<SecurityOrgSummary | null>(null);
   const [capabilities, setCapabilities] = useState<SecurityCapabilities | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
+  // Strictly in-memory OAuth access token for listing/scanning user's GitHub repos during this tab session
+  const [githubAccessToken, setGithubAccessToken] = useState<string | null>(null);
   const skipNextAuthSyncRef = useRef(false);
 
   const loadProfile = useCallback(async (fbUser: User | null) => {
@@ -191,7 +200,33 @@ export function SecurityAuthProvider({ children }: { children: ReactNode }) {
   };
 
   const signInGoogle = () => runAuthAction(signInWithGoogle, 'Google');
-  const signInGithub = () => runAuthAction(signInWithGithub, 'GitHub');
+  const signInGithub = async () => {
+    setAuthError(null);
+    try {
+      const cred = await signInWithGithub();
+      const token = extractGithubAccessToken(cred);
+      if (token) setGithubAccessToken(token);
+    } catch (err) {
+      const friendly = getFriendlyAuthError(err, 'GitHub');
+      setAuthError(friendly.message);
+      throw err;
+    }
+  };
+  const connectGithubRepos = async (includePrivate = true): Promise<string | null> => {
+    setAuthError(null);
+    try {
+      const { accessToken } = await authorizeGithubReposPopup(includePrivate);
+      setGithubAccessToken(accessToken);
+      return accessToken;
+    } catch (err) {
+      const friendly = getFriendlyAuthError(err, 'GitHub');
+      setAuthError(friendly.message);
+      throw err;
+    }
+  };
+  const clearGithubAccessToken = useCallback(() => {
+    setGithubAccessToken(null);
+  }, []);
   const signInMicrosoft = () => runAuthAction(signInWithMicrosoft, 'Microsoft');
   const signInApple = () => runAuthAction(signInWithApple, 'Apple');
   const signInGuest = () => runAuthAction(signInAsGuest, 'Guest sign-in');
@@ -273,6 +308,7 @@ export function SecurityAuthProvider({ children }: { children: ReactNode }) {
     setOrganisations([]);
     setActiveOrg(null);
     setAuthError(null);
+    setGithubAccessToken(null);
   };
 
   const switchOrganisation = async (orgId: number) => {
@@ -305,10 +341,14 @@ export function SecurityAuthProvider({ children }: { children: ReactNode }) {
         activeOrg,
         capabilities,
         authError,
+        githubAccessToken,
+        githubUserId: getGithubProviderUid(firebaseUser),
         clearAuthError,
         refreshProfile,
         signInGoogle,
         signInGithub,
+        connectGithubRepos,
+        clearGithubAccessToken,
         signInMicrosoft,
         signInApple,
         signInGuest,

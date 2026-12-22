@@ -38,6 +38,7 @@ import {
   type NormalizedFindingInput,
 } from './scannerNormalizer.ts';
 import { getGitHubAppConfig, getGitHubInstallationToken, listInstallationRepositories } from './githubService.ts';
+import { runLiveGitHubAndOsvScan, type LiveScanResult } from './liveRepoScanner.ts';
 import { redactSecrets, sanitizePlainText } from './secretRedactor.ts';
 
 function slugify(name: string): string {
@@ -539,6 +540,7 @@ export async function triggerRealOrImportedScan(params: {
   trigger?: 'manual' | 'webhook';
   trivyJson?: unknown;
   osvJson?: unknown;
+  githubToken?: string;
 }) {
   const [repo] = await db
     .select()
@@ -576,6 +578,8 @@ export async function triggerRealOrImportedScan(params: {
     let findings: NormalizedFindingInput[] = [];
     let ranScanners: string[] = [];
     let notes: string[] = [];
+    let scanMode: 'live' | 'real' = 'real';
+    let liveStats: LiveScanResult['stats'] | undefined;
 
     if (params.trivyJson || params.osvJson) {
       if (params.trivyJson) {
@@ -591,13 +595,7 @@ export async function triggerRealOrImportedScan(params: {
       const ghConfig = getGitHubAppConfig();
       const availability = await detectScannerBinaries();
 
-      if (!availability.trivyAvailable && !availability.osvAvailable) {
-        throw new Error(
-          'Scanner binaries (trivy / osv-scanner) are not installed on this server runtime. Either install them, upload Trivy/OSV JSON output, or explicitly run a Demonstration Mode scan.'
-        );
-      }
-
-      let cloneUrl = `https://github.com/${repo.fullName}.git`;
+      let appToken: string | undefined;
       if (repo.installationId && ghConfig.configured) {
         const [inst] = await db
           .select()
@@ -612,22 +610,43 @@ export async function triggerRealOrImportedScan(params: {
           .limit(1);
         if (inst) {
           const { token } = await getGitHubInstallationToken(inst.installationId);
-          cloneUrl = `https://x-access-token:${token}@github.com/${repo.fullName}.git`;
+          appToken = token;
         }
-      } else if (repo.visibility === 'private') {
-        throw new Error(
-          'Private repository requires configured GitHub App credentials (GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY) or uploading scanner JSON.'
-        );
       }
 
-      const execRes = await runIsolatedScannersOnGitUrl({
-        cloneUrlWithOptionalToken: cloneUrl,
-        branch: repo.defaultBranch,
-        repoCtx,
-      });
-      findings = execRes.findings;
-      ranScanners = execRes.ranScanners;
-      notes = execRes.notes;
+      const effectiveToken = params.githubToken?.trim() || appToken;
+
+      if (availability.trivyAvailable || availability.osvAvailable) {
+        let cloneUrl = `https://github.com/${repo.fullName}.git`;
+        if (effectiveToken) {
+          cloneUrl = `https://x-access-token:${encodeURIComponent(effectiveToken)}@github.com/${repo.fullName}.git`;
+        } else if (repo.visibility === 'private') {
+          throw new Error(
+            'Private repository requires a one-time read-only GitHub token, configured GitHub App credentials, or uploading scanner JSON.'
+          );
+        }
+
+        const execRes = await runIsolatedScannersOnGitUrl({
+          cloneUrlWithOptionalToken: cloneUrl,
+          branch: repo.defaultBranch,
+          repoCtx,
+        });
+        findings = execRes.findings;
+        ranScanners = execRes.ranScanners;
+        notes = execRes.notes;
+      } else {
+        // Built-in live scanner: GitHub REST API + raw files + Google OSV.dev + secret/config checks
+        const liveRes = await runLiveGitHubAndOsvScan({
+          repoCtx,
+          branch: repo.defaultBranch,
+          githubToken: effectiveToken,
+        });
+        findings = liveRes.findings;
+        ranScanners = liveRes.ranScanners;
+        notes = liveRes.notes;
+        liveStats = liveRes.stats;
+        scanMode = 'live';
+      }
     }
 
     const summary = await persistNormalizedScanFindings({
@@ -650,7 +669,13 @@ export async function triggerRealOrImportedScan(params: {
         status: 'completed',
         completedAt,
         durationMs,
-        summaryJson: JSON.stringify({ ...summary, ranScanners, notes, mode: 'real' }),
+        summaryJson: JSON.stringify({
+          ...summary,
+          ranScanners,
+          notes,
+          mode: scanMode,
+          ...(liveStats ? { stats: liveStats } : {}),
+        }),
       })
       .where(and(eq(scanJobs.id, job.id), eq(scanJobs.orgId, params.orgId)))
       .returning();

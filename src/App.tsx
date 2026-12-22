@@ -370,7 +370,12 @@ function AppInner() {
             <AuditDataPage onNavigate={(r) => navigate(r)} onToast={pushToast} />
           )}
           {route === '/security/assistant' && (
-            <AiAssistantPage initialFindingId={assistantFindingId} onToast={pushToast} />
+            <AiAssistantPage
+              initialFindingId={assistantFindingId}
+              onToast={pushToast}
+              onNavigate={(r, tab) => navigate(r, tab)}
+              onSetTheme={(t) => setTheme(t)}
+            />
           )}
           {route === '/security/scans' && <ScanHistoryPage onNavigate={(r) => navigate(r)} />}
           {route === '/security/reports' && <ReportsPage onToast={pushToast} />}
@@ -384,7 +389,12 @@ function AppInner() {
           onClose={() => setCommandOpen(false)}
           onJump={(r, tab) => navigate(r, tab)}
         />
-        <AiAssistantWidget currentRoute={route} onNavigate={(r, tab) => navigate(r, tab)} />
+        <AiAssistantWidget
+          currentRoute={route}
+          onNavigate={(r, tab) => navigate(r, tab)}
+          onSetTheme={(t) => setTheme(t)}
+          onToast={pushToast}
+        />
         <ToastContainer toasts={toasts} onDismiss={dismissToast} />
       </>
     );
@@ -475,7 +485,12 @@ function AppInner() {
         onJump={(r, tab) => navigate(r, tab)}
       />
 
-      <AiAssistantWidget currentRoute={route} onNavigate={(r, tab) => navigate(r, tab)} />
+      <AiAssistantWidget
+        currentRoute={route}
+        onNavigate={(r, tab) => navigate(r, tab)}
+        onSetTheme={(t) => setTheme(t)}
+        onToast={pushToast}
+      />
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
     </>
   );

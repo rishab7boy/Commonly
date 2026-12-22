@@ -2,9 +2,10 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import {
   FolderGit2,
   Loader2,
+  Lock,
   Play,
   Plus,
-  Sparkles,
+  RefreshCw,
   Trash2,
 } from 'lucide-react';
 import { DemoDataMarker } from '../../components/security/SecurityIndicators';
@@ -31,6 +32,16 @@ interface RepoItem {
   };
 }
 
+interface GitHubRepoItem {
+  fullName: string;
+  name: string;
+  defaultBranch: string;
+  visibility: 'public' | 'private';
+  language: string | null;
+  updatedAt: string | null;
+  description: string | null;
+}
+
 export function RepositoriesPage({
   onNavigate,
   onToast,
@@ -38,7 +49,14 @@ export function RepositoriesPage({
   onNavigate: (route: AppRoute) => void;
   onToast: (message: string, type?: 'success' | 'error' | 'info') => void;
 }) {
-  const { apiFetch, activeOrg } = useSecurityAuth();
+  const {
+    apiFetch,
+    activeOrg,
+    githubAccessToken,
+    githubUserId,
+    connectGithubRepos,
+    clearGithubAccessToken,
+  } = useSecurityAuth();
   const [repos, setRepos] = useState<RepoItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [showAddForm, setShowAddForm] = useState(false);
@@ -47,8 +65,20 @@ export function RepositoriesPage({
   const [env, setEnv] = useState('production');
   const [criticality, setCriticality] = useState('high');
   const [internetExposed, setInternetExposed] = useState(true);
+  const [quickRepoInput, setQuickRepoInput] = useState('');
+  const [quickScanning, setQuickScanning] = useState(false);
+  const [clearingSample, setClearingSample] = useState(false);
   const [busyRepoId, setBusyRepoId] = useState<number | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  // Connected GitHub account repositories
+  const [ghLogin, setGhLogin] = useState<string | null>(null);
+  const [ghIncludesPrivate, setGhIncludesPrivate] = useState(false);
+  const [ghRepos, setGhRepos] = useState<GitHubRepoItem[]>([]);
+  const [ghLoading, setGhLoading] = useState(false);
+  const [ghError, setGhError] = useState<string | null>(null);
+  const [ghFilter, setGhFilter] = useState('');
+  const [ghScanningFullName, setGhScanningFullName] = useState<string | null>(null);
 
   const loadRepos = useCallback(async () => {
     setLoading(true);
@@ -95,24 +125,140 @@ export function RepositoriesPage({
     }
   };
 
+  const loadMyGitHubRepos = useCallback(
+    async (tokenOverride?: string | null) => {
+      const effectiveToken = tokenOverride !== undefined ? tokenOverride : githubAccessToken;
+      if (!effectiveToken && !githubUserId) return;
+      setGhLoading(true);
+      setGhError(null);
+      try {
+        const res = await apiFetch('/api/security/github/my-repos', {
+          method: 'POST',
+          body: JSON.stringify({
+            ...(effectiveToken ? { githubToken: effectiveToken } : {}),
+            ...(githubUserId ? { githubUserId } : {}),
+          }),
+        });
+        const json = await res.json();
+        if (!res.ok) throw new Error(json.error || 'Could not load GitHub repositories.');
+        setGhLogin(json.login || null);
+        setGhIncludesPrivate(Boolean(json.includesPrivate));
+        setGhRepos(json.repos ?? []);
+      } catch (err) {
+        setGhError(err instanceof Error ? err.message : 'Could not load GitHub repositories.');
+      } finally {
+        setGhLoading(false);
+      }
+    },
+    [apiFetch, githubAccessToken, githubUserId]
+  );
+
+  useEffect(() => {
+    if (activeOrg && (githubAccessToken || githubUserId)) {
+      void loadMyGitHubRepos();
+    }
+  }, [activeOrg, githubAccessToken, githubUserId, loadMyGitHubRepos]);
+
+  const handleAuthorizePrivateRepos = async () => {
+    setGhLoading(true);
+    setGhError(null);
+    try {
+      const token = await connectGithubRepos(true);
+      if (!token) {
+        throw new Error('GitHub did not return an access token. Please try again.');
+      }
+      await loadMyGitHubRepos(token);
+      onToast('GitHub private & public repositories loaded for this session.', 'success');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'GitHub authorization failed.';
+      setGhError(msg);
+      onToast(msg, 'error');
+    } finally {
+      setGhLoading(false);
+    }
+  };
+
+  const handleScanGitHubRepo = async (ghRepo: GitHubRepoItem) => {
+    setGhScanningFullName(ghRepo.fullName);
+    try {
+      const addRes = await apiFetch('/api/security/repositories/connect-public', {
+        method: 'POST',
+        body: JSON.stringify({
+          fullName: ghRepo.fullName,
+          defaultBranch: ghRepo.defaultBranch,
+          visibility: ghRepo.visibility,
+          environment: 'production',
+          businessCriticality: 'high',
+          internetExposed: ghRepo.visibility === 'public',
+        }),
+      });
+      const addJson = await addRes.json();
+      if (!addRes.ok) throw new Error(addJson.error || 'Could not connect repository.');
+
+      const connectedRepo: RepoItem = addJson.repository;
+      const scanRes = await apiFetch(`/api/security/repositories/${connectedRepo.id}/scan`, {
+        method: 'POST',
+        body: JSON.stringify({
+          mode: 'real',
+          ...(githubAccessToken ? { githubToken: githubAccessToken } : {}),
+        }),
+      });
+      const scanJson = await scanRes.json();
+      if (!scanRes.ok) throw new Error(scanJson.error || 'Live scan failed.');
+
+      if (scanJson.scanJob?.status === 'failed') {
+        onToast(scanJson.scanJob.errorMessage || 'Live scan failed.', 'error');
+      } else {
+        let statsNote = '';
+        try {
+          const parsed = scanJson.scanJob?.summaryJson ? JSON.parse(scanJson.scanJob.summaryJson) : null;
+          if (parsed?.stats) {
+            const total =
+              (parsed.stats.advisoriesFound || 0) +
+              (parsed.stats.secretsFound || 0) +
+              (parsed.stats.misconfigsFound || 0);
+            statsNote = ` — checked ${parsed.stats.packagesChecked} packages & ${parsed.stats.filesScanned} files (${total} match${total === 1 ? '' : 'es'})`;
+          }
+        } catch {
+          // ignore
+        }
+        onToast(`Live scan complete for ${ghRepo.fullName}${statsNote}.`, 'success');
+      }
+      await loadRepos();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Scan failed.', 'error');
+    } finally {
+      setGhScanningFullName(null);
+    }
+  };
+
   const handleScan = async (repo: RepoItem, mode: 'real' | 'demo') => {
     setBusyRepoId(repo.id);
     try {
       const res = await apiFetch(`/api/security/repositories/${repo.id}/scan`, {
         method: 'POST',
-        body: JSON.stringify({ mode }),
+        body: JSON.stringify({
+          mode,
+          ...(mode === 'real' && githubAccessToken ? { githubToken: githubAccessToken } : {}),
+        }),
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Scan trigger failed.');
       if (json.scanJob?.status === 'failed') {
         onToast(json.scanJob.errorMessage || 'Scan failed.', 'error');
+      } else if (mode === 'demo') {
+        onToast(`Sample scan completed for ${repo.fullName}.`, 'success');
       } else {
-        onToast(
-          mode === 'demo'
-            ? `Demonstration scan completed for ${repo.fullName}.`
-            : `Security scan completed for ${repo.fullName}.`,
-          'success'
-        );
+        let statsNote = '';
+        try {
+          const parsed = json.scanJob?.summaryJson ? JSON.parse(json.scanJob.summaryJson) : null;
+          if (parsed?.stats) {
+            statsNote = ` (${parsed.stats.packagesChecked} packages, ${parsed.stats.filesScanned} files checked)`;
+          }
+        } catch {
+          // ignore unparseable summary
+        }
+        onToast(`Live scan completed for ${repo.fullName}${statsNote}.`, 'success');
       }
       await loadRepos();
     } catch (err) {
@@ -139,16 +285,86 @@ export function RepositoriesPage({
     }
   };
 
+  const handleQuickAddAndScan = async (e: FormEvent) => {
+    e.preventDefault();
+    const raw = quickRepoInput.trim();
+    if (!raw) return;
+    setQuickScanning(true);
+    try {
+      const addRes = await apiFetch('/api/security/repositories/connect-public', {
+        method: 'POST',
+        body: JSON.stringify({
+          fullName: raw,
+          defaultBranch: 'main',
+          environment: 'production',
+          businessCriticality: 'high',
+          internetExposed: true,
+        }),
+      });
+      const addJson = await addRes.json();
+      if (!addRes.ok) throw new Error(addJson.error || 'Failed to add repository.');
+
+      const repo: RepoItem = addJson.repository;
+      const scanRes = await apiFetch(`/api/security/repositories/${repo.id}/scan`, {
+        method: 'POST',
+        body: JSON.stringify({ mode: 'real' }),
+      });
+      const scanJson = await scanRes.json();
+      if (!scanRes.ok) throw new Error(scanJson.error || 'Live scan failed.');
+
+      if (scanJson.scanJob?.status === 'failed') {
+        onToast(scanJson.scanJob.errorMessage || 'Live scan failed.', 'error');
+      } else {
+        let statsNote = '';
+        try {
+          const parsed = scanJson.scanJob?.summaryJson ? JSON.parse(scanJson.scanJob.summaryJson) : null;
+          if (parsed?.stats) {
+            const total =
+              (parsed.stats.advisoriesFound || 0) +
+              (parsed.stats.secretsFound || 0) +
+              (parsed.stats.misconfigsFound || 0);
+            statsNote = ` — checked ${parsed.stats.packagesChecked} packages & ${parsed.stats.filesScanned} files (${total} match${total === 1 ? '' : 'es'})`;
+          }
+        } catch {
+          // ignore
+        }
+        onToast(`Live scan complete for ${repo.fullName}${statsNote}.`, 'success');
+      }
+
+      setQuickRepoInput('');
+      await loadRepos();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Could not run live scan.', 'error');
+    } finally {
+      setQuickScanning(false);
+    }
+  };
+
+  const handleClearSampleData = async () => {
+    setClearingSample(true);
+    try {
+      const res = await apiFetch('/api/security/sample-data', { method: 'DELETE' });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Could not clear sample data.');
+      onToast('Sample repositories and placeholder findings cleared.', 'success');
+      await loadRepos();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Could not clear sample data.', 'error');
+    } finally {
+      setClearingSample(false);
+    }
+  };
+
   const handleSeedDemo = async () => {
     setSubmitting(true);
     try {
       const res = await apiFetch('/api/security/integrations/demo/seed', { method: 'POST' });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Could not seed demo repositories.');
-      onToast('Demonstration repositories ready.', 'success');
+      onToast('Sample repositories loaded.', 'info');
       await loadRepos();
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Failed to seed demo.', 'error');
+      onToast(err instanceof Error ? err.message : 'Failed to load sample data.', 'error');
     } finally {
       setSubmitting(false);
     }
@@ -162,7 +378,7 @@ export function RepositoriesPage({
             Repositories
           </h1>
           <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
-            Manage connected codebases, configure environment exposure, and run Trivy / OSV-Scanner assessments.
+            Connect any public or private GitHub repo and run live OSV.dev vulnerability, secret, and configuration checks immediately.
           </p>
         </div>
 
@@ -180,10 +396,176 @@ export function RepositoriesPage({
             onClick={() => onNavigate('/security/integrations')}
             className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-neutral-200 bg-white px-4 text-xs font-semibold text-neutral-800 hover:bg-neutral-50 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-200"
           >
-            <span>GitHub App Setup</span>
+            <span>Scanner Setup</span>
           </button>
         </div>
       </div>
+
+      {/* Your Connected GitHub Account Repositories */}
+      <div className="rounded-2xl border border-neutral-200 bg-white p-5 space-y-4 dark:border-neutral-800 dark:bg-[#0F172A]">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-bold text-neutral-950 dark:text-white">
+              {ghLogin ? `Your GitHub Repositories (@${ghLogin})` : 'Your GitHub Repositories'}
+            </h2>
+            <p className="mt-0.5 text-xs text-neutral-600 dark:text-neutral-400">
+              {githubAccessToken && ghIncludesPrivate
+                ? 'Showing your public and private GitHub repos (session token held only in browser memory, never saved).'
+                : githubUserId
+                  ? 'Showing public repos from your GitHub sign-in automatically. Load private repos anytime.'
+                  : 'Connect your GitHub account to pick and scan your repos in one click.'}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {(githubAccessToken || githubUserId) && (
+              <button
+                type="button"
+                disabled={ghLoading}
+                onClick={() => void loadMyGitHubRepos()}
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-neutral-200 bg-white px-3 text-xs font-semibold text-neutral-800 hover:bg-neutral-50 disabled:opacity-50 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${ghLoading ? 'animate-spin' : ''}`} />
+                <span>Refresh</span>
+              </button>
+            )}
+            {!ghIncludesPrivate ? (
+              <button
+                type="button"
+                disabled={ghLoading}
+                onClick={() => void handleAuthorizePrivateRepos()}
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-neutral-950 px-3.5 text-xs font-semibold text-white hover:bg-neutral-800 disabled:opacity-50 dark:bg-white dark:text-neutral-950"
+              >
+                <Lock className="h-3.5 w-3.5" />
+                <span>{githubUserId ? 'Load Private Repos' : 'Connect GitHub Account'}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  clearGithubAccessToken();
+                  setGhIncludesPrivate(false);
+                  onToast('GitHub session token cleared from memory.', 'info');
+                }}
+                className="text-xs font-medium text-neutral-500 underline underline-offset-2 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-white"
+              >
+                Clear session token
+              </button>
+            )}
+          </div>
+        </div>
+
+        {ghError && (
+          <p className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-900 dark:bg-red-950/50 dark:text-red-300">
+            {ghError}
+          </p>
+        )}
+
+        {(githubAccessToken || githubUserId) && (
+          <>
+            {ghRepos.length > 6 && (
+              <input
+                type="text"
+                value={ghFilter}
+                onChange={(e) => setGhFilter(e.target.value)}
+                placeholder="Filter your GitHub repositories..."
+                className="w-full max-w-sm rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs text-neutral-950 placeholder:text-neutral-400 focus:border-neutral-950 focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-white"
+              />
+            )}
+
+            {ghLoading && ghRepos.length === 0 ? (
+              <div className="flex items-center gap-2 py-4 text-xs text-neutral-500">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                <span>Loading repositories from GitHub...</span>
+              </div>
+            ) : ghRepos.length === 0 ? (
+              <p className="py-2 text-xs text-neutral-500">
+                No repositories found yet. If all your repos are private, click <strong>Load Private Repos</strong> above.
+              </p>
+            ) : (
+              <div className="max-h-72 overflow-y-auto divide-y divide-neutral-200 rounded-xl border border-neutral-200 dark:divide-neutral-800 dark:border-neutral-800">
+                {ghRepos
+                  .filter((r) => !ghFilter.trim() || r.fullName.toLowerCase().includes(ghFilter.trim().toLowerCase()))
+                  .map((ghRepo) => {
+                    const scanningThis = ghScanningFullName === ghRepo.fullName;
+                    return (
+                      <div
+                        key={ghRepo.fullName}
+                        className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 text-xs hover:bg-neutral-50 dark:hover:bg-neutral-900/50"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2">
+                            <span className="truncate font-semibold text-neutral-950 dark:text-white">
+                              {ghRepo.fullName}
+                            </span>
+                            <span className="rounded border border-neutral-300 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-neutral-600 dark:border-neutral-700 dark:text-neutral-300">
+                              {ghRepo.visibility}
+                            </span>
+                          </div>
+                          <p className="mt-0.5 truncate text-[11px] text-neutral-500">
+                            {ghRepo.defaultBranch}
+                            {ghRepo.language ? ` · ${ghRepo.language}` : ''}
+                            {ghRepo.description ? ` · ${ghRepo.description}` : ''}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={Boolean(ghScanningFullName)}
+                          onClick={() => void handleScanGitHubRepo(ghRepo)}
+                          className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg bg-neutral-950 px-3 text-[11px] font-semibold text-white hover:bg-neutral-800 disabled:opacity-50 dark:bg-white dark:text-neutral-950"
+                        >
+                          {scanningThis ? <Loader2 className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3" />}
+                          <span>{scanningThis ? 'Scanning...' : 'Scan Live'}</span>
+                        </button>
+                      </div>
+                    );
+                  })}
+              </div>
+            )}
+          </>
+        )}
+      </div>
+
+      {/* One-Click Real Live Scan Bar */}
+      <form
+        onSubmit={handleQuickAddAndScan}
+        className="flex flex-col gap-3 rounded-2xl border border-neutral-200 bg-white p-4 sm:flex-row sm:items-center dark:border-neutral-800 dark:bg-[#0F172A]"
+      >
+        <input
+          type="text"
+          value={quickRepoInput}
+          onChange={(e) => setQuickRepoInput(e.target.value)}
+          disabled={quickScanning}
+          placeholder="Or paste any public GitHub repo (e.g. expressjs/express)"
+          className="flex-1 rounded-xl border border-neutral-300 bg-white px-3.5 py-2.5 text-sm text-neutral-950 placeholder:text-neutral-400 focus:border-neutral-950 focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-white dark:focus:border-white"
+        />
+        <button
+          type="submit"
+          disabled={quickScanning || !quickRepoInput.trim()}
+          className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl bg-neutral-950 px-5 text-xs font-semibold text-white hover:bg-neutral-800 disabled:opacity-50 dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200 whitespace-nowrap"
+        >
+          {quickScanning ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
+          <span>{quickScanning ? 'Scanning Live...' : 'Add & Scan Live'}</span>
+        </button>
+      </form>
+
+      {repos.some((r) => r.isDemo) && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-neutral-300 bg-[#F7F7F5] px-4 py-3 text-xs text-neutral-900 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200">
+          <p>
+            <strong>Placeholder sample repos detected:</strong> Repos tagged{' '}
+            <span className="font-mono font-semibold">Sample data</span> are fictional examples (they don&apos;t exist on GitHub). Clear them or add a real GitHub repo above to run live scans.
+          </p>
+          {(activeOrg?.role === 'admin' || activeOrg?.role === 'security_lead') && (
+            <button
+              type="button"
+              disabled={clearingSample}
+              onClick={() => void handleClearSampleData()}
+              className="rounded-lg border border-neutral-300 bg-white px-3 py-1.5 text-xs font-semibold text-neutral-900 hover:bg-neutral-100 disabled:opacity-50 dark:border-neutral-700 dark:bg-neutral-950 dark:text-white whitespace-nowrap"
+            >
+              {clearingSample ? 'Clearing...' : 'Clear Sample Repos'}
+            </button>
+          )}
+        </div>
+      )}
 
       {showAddForm && (
         <form
@@ -191,10 +573,10 @@ export function RepositoriesPage({
           className="rounded-2xl border border-neutral-200 bg-white p-6 space-y-4 dark:border-neutral-800 dark:bg-[#0F172A]"
         >
           <h2 className="text-base font-bold text-neutral-950 dark:text-white">
-            Connect Public GitHub Repository (or Import Target)
+            Add GitHub Repository for Live Scanning
           </h2>
           <p className="text-xs text-neutral-600 dark:text-neutral-400">
-            Private repositories should be connected via the official GitHub App on the Integrations page.
+            Public repos scan live with zero setup. For private repos, add the repo here and supply a one-time read-only GitHub token on its detail page (or configure the GitHub App).
           </p>
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <div className="sm:col-span-2">
@@ -206,7 +588,7 @@ export function RepositoriesPage({
                 required
                 value={repoInput}
                 onChange={(e) => setRepoInput(e.target.value)}
-                placeholder="e.g. acme-org/payments-service"
+                placeholder="e.g. expressjs/express or vercel/next.js"
                 className="mt-1 w-full rounded-xl border border-neutral-300 bg-white px-3.5 py-2 text-sm text-neutral-950 dark:border-neutral-700 dark:bg-neutral-950 dark:text-white"
               />
             </div>
@@ -294,25 +676,24 @@ export function RepositoriesPage({
               No repositories connected yet
             </h2>
             <p className="mx-auto max-w-md text-sm text-neutral-600 dark:text-neutral-400">
-              Add a repository above, connect a GitHub App installation, or load sample Demonstration Mode repositories to inspect normalized Trivy and OSV-Scanner workflows.
+              Add any GitHub repository to run a live dependency, secret, and configuration scan immediately — no CLI setup required.
             </p>
           </div>
-          <div className="flex flex-wrap justify-center gap-3">
+          <div className="flex flex-wrap items-center justify-center gap-4">
             <button
               type="button"
               onClick={() => setShowAddForm(true)}
               className="rounded-xl bg-neutral-950 px-4 py-2.5 text-xs font-semibold text-white dark:bg-white dark:text-neutral-950"
             >
-              Add Repository
+              Add Real GitHub Repo
             </button>
             <button
               type="button"
               disabled={submitting}
               onClick={() => void handleSeedDemo()}
-              className="inline-flex items-center gap-2 rounded-xl border border-neutral-300 px-4 py-2.5 text-xs font-semibold text-neutral-800 hover:bg-neutral-50 dark:border-neutral-700 dark:text-neutral-200 dark:hover:bg-neutral-900"
+              className="text-xs font-medium text-neutral-500 underline underline-offset-2 hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-200"
             >
-              <Sparkles className="h-3.5 w-3.5" />
-              <span>Enable Demonstration Repositories</span>
+              Or load optional sample data
             </button>
           </div>
         </div>
@@ -376,18 +757,28 @@ export function RepositoriesPage({
                     onClick={() => onNavigate(`/security/repositories/${repo.id}`)}
                     className="text-xs font-semibold text-neutral-900 hover:underline dark:text-white"
                   >
-                    Details & Scanner JSON
+                    {repo.isDemo ? 'Details & Sample Data' : 'Details & Live Scan'}
                   </button>
                   <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void handleScan(repo, repo.isDemo ? 'demo' : 'real')}
-                      className="inline-flex items-center gap-1 rounded-lg bg-neutral-950 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-neutral-800 disabled:opacity-60 dark:bg-white dark:text-neutral-950"
-                    >
-                      {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3" />}
-                      <span>{repo.isDemo ? 'Demo Scan' : 'Scan'}</span>
-                    </button>
+                    {repo.isDemo ? (
+                      <button
+                        type="button"
+                        onClick={() => onNavigate(`/security/repositories/${repo.id}`)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-neutral-300 bg-neutral-50 px-2.5 py-1.5 text-[11px] font-semibold text-neutral-700 hover:bg-neutral-100 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300"
+                      >
+                        <span>View Sample</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleScan(repo, 'real')}
+                        className="inline-flex items-center gap-1 rounded-lg bg-neutral-950 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-neutral-800 disabled:opacity-60 dark:bg-white dark:text-neutral-950"
+                      >
+                        {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3" />}
+                        <span>Live Scan</span>
+                      </button>
+                    )}
                     {activeOrg?.role === 'admin' && (
                       <button
                         type="button"

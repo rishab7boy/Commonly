@@ -31,11 +31,31 @@ interface DashboardOverviewData {
     misconfigurations: number;
     resolvedCount: number;
     unresolvedCount: number;
+    unassignedCount: number;
     acceptedRiskCount: number;
     overdueCount: number;
+    mergedDuplicatesSaved: number;
+    meanTimeToFixDays: number | null;
     realFindingsCount: number;
     demoFindingsCount: number;
   };
+  slaPolicy?: {
+    critical: number;
+    high: number;
+    medium: number;
+    low: number;
+  };
+  burndown: Array<{
+    label: string;
+    date: string;
+    openCount: number;
+  }>;
+  topTeamsByOpenRisk: Array<{
+    team: string;
+    openCount: number;
+    criticalHigh: number;
+    overdue: number;
+  }>;
   health: {
     score: number | null;
     statusLabel: string;
@@ -162,7 +182,8 @@ export function SecurityDashboardPage({
             Security Dashboard
           </h1>
           <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
-            Real findings: <strong className="tabular-nums">{c.realFindingsCount}</strong> · Demonstration findings:{' '}
+            Finding risks is easy. Fixing them is the hard part. · Live findings:{' '}
+            <strong className="tabular-nums">{c.realFindingsCount}</strong> · Sample data:{' '}
             <strong className="tabular-nums">{c.demoFindingsCount}</strong>
           </p>
         </div>
@@ -180,10 +201,18 @@ export function SecurityDashboardPage({
                     : 'text-neutral-600 hover:text-neutral-950 dark:text-neutral-400 dark:hover:text-white'
                 }`}
               >
-                {s === 'all' ? 'All Data' : s === 'real' ? 'Real Scans Only' : 'Demonstration Mode'}
+                {s === 'all' ? 'All Data' : s === 'real' ? 'Live Scans Only' : 'Sample Data'}
               </button>
             ))}
           </div>
+
+          <button
+            type="button"
+            onClick={() => onNavigate('/security/digest')}
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-neutral-200 bg-white px-3 text-xs font-semibold text-neutral-900 hover:bg-neutral-50 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-100"
+          >
+            <span>Weekly Digest</span>
+          </button>
 
           <button
             type="button"
@@ -196,22 +225,32 @@ export function SecurityDashboardPage({
         </div>
       </div>
 
-      {/* Explicit honesty disclosure if demo data is included */}
+      {/* Explicit honesty disclosure if sample data is included */}
       {c.demoFindingsCount > 0 && scope !== 'real' && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50/80 px-4 py-3 text-xs text-amber-900 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-200">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-neutral-300 bg-[#F7F7F5] px-4 py-3 text-xs text-neutral-900 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200">
           <div className="flex items-start gap-2.5">
             <Info className="mt-0.5 h-4 w-4 shrink-0" />
             <p>
-              <strong>Demonstration Mode Active:</strong> Findings labeled <span className="font-mono font-semibold">DEMO</span> are sample Trivy & OSV-Scanner outputs for workflow evaluation. Switch to <strong>Real Scans Only</strong> or connect a repository on Integrations to view production scans separately.
+              <strong>Sample data included:</strong> Findings labelled{' '}
+              <span className="font-mono font-semibold">Sample data</span> are example scanner outputs for testing workflows. You can filter to <strong>Live Scans Only</strong> or clear sample data anytime in <strong>Audit &amp; Data</strong>.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => onNavigate('/security/integrations')}
-            className="font-semibold underline underline-offset-2 whitespace-nowrap"
-          >
-            Configure Real GitHub App
-          </button>
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => onNavigate('/security/audit')}
+              className="font-semibold underline underline-offset-2 whitespace-nowrap"
+            >
+              Manage sample data
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('/security/integrations')}
+              className="font-semibold underline underline-offset-2 whitespace-nowrap"
+            >
+              Connect GitHub
+            </button>
+          </div>
         </div>
       )}
 
@@ -294,6 +333,170 @@ export function SecurityDashboardPage({
           <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
             {c.medium} Medium · {c.low} Low · {c.acceptedRiskCount} accepted risk
           </p>
+        </div>
+      </div>
+
+      {/* Phase 5 Executive Readiness Strip */}
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="rounded-2xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-[#0F172A]">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
+            Mean Time to Fix
+          </p>
+          <p className="mt-1 text-2xl font-bold tabular-nums text-neutral-950 dark:text-white">
+            {c.meanTimeToFixDays !== null ? `${c.meanTimeToFixDays} days` : '—'}
+          </p>
+          <p className="mt-0.5 text-[11px] text-neutral-500 dark:text-neutral-400">
+            {c.resolvedCount > 0 ? `Across ${c.resolvedCount} closed risks` : 'Close a risk to start tracking'}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => onNavigate('/security/findings')}
+          className="rounded-2xl border border-neutral-200 bg-white p-4 text-left transition-colors hover:border-neutral-400 dark:border-neutral-800 dark:bg-[#0F172A]"
+        >
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
+            Overdue SLA
+          </p>
+          <p className="mt-1 text-2xl font-bold tabular-nums text-neutral-950 dark:text-white">
+            {c.overdueCount}
+          </p>
+          <p className="mt-0.5 text-[11px] text-neutral-500 dark:text-neutral-400">
+            Critical SLA: {data.slaPolicy?.critical ?? 7}d
+          </p>
+        </button>
+        <button
+          type="button"
+          onClick={() => onNavigate('/security/findings')}
+          className="rounded-2xl border border-neutral-200 bg-white p-4 text-left transition-colors hover:border-neutral-400 dark:border-neutral-800 dark:bg-[#0F172A]"
+        >
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
+            Unassigned Risks
+          </p>
+          <p className="mt-1 text-2xl font-bold tabular-nums text-neutral-950 dark:text-white">
+            {c.unassignedCount}
+          </p>
+          <p className="mt-0.5 text-[11px] text-neutral-500 dark:text-neutral-400">
+            Assign an owner so alerts do not stall
+          </p>
+        </button>
+        <div className="rounded-2xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-[#0F172A]">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
+            Duplicate Alerts Merged
+          </p>
+          <p className="mt-1 text-2xl font-bold tabular-nums text-neutral-950 dark:text-white">
+            {c.mergedDuplicatesSaved}
+          </p>
+          <p className="mt-0.5 text-[11px] text-neutral-500 dark:text-neutral-400">
+            Noise cut via asset + cause grouping
+          </p>
+        </div>
+      </div>
+
+      {/* Burn-down over time & Top Teams by Open Risk */}
+      <div className="grid gap-6 lg:grid-cols-12">
+        <div className="lg:col-span-7 rounded-2xl border border-neutral-200 bg-white p-6 dark:border-neutral-800 dark:bg-[#0F172A]">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-bold text-neutral-950 dark:text-white">
+                Open Risk Burn-down (6 weeks)
+              </h2>
+              <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                Computed from real detected and closed timestamps
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('/security/compliance')}
+              className="text-xs font-semibold text-neutral-900 underline underline-offset-2 dark:text-neutral-200"
+            >
+              Compliance Prep
+            </button>
+          </div>
+          {(() => {
+            const series = data.burndown ?? [];
+            const maxOpen = Math.max(1, ...series.map((b) => b.openCount));
+            if (series.length === 0) {
+              return (
+                <p className="mt-6 text-xs text-neutral-500">
+                  No risk history yet.
+                </p>
+              );
+            }
+            return (
+              <div className="mt-5 grid grid-cols-6 items-end gap-3 h-36">
+                {series.map((b) => {
+                  const pct = b.openCount === 0 ? 6 : Math.max(12, Math.round((b.openCount / maxOpen) * 100));
+                  return (
+                    <div
+                      key={b.date}
+                      className="flex h-full flex-col items-center justify-end gap-1.5"
+                    >
+                      <span className="font-mono text-xs font-semibold tabular-nums text-neutral-900 dark:text-neutral-100">
+                        {b.openCount}
+                      </span>
+                      <div
+                        className="w-full max-w-[44px] rounded-t-md bg-neutral-950 dark:bg-neutral-100 transition-all"
+                        style={{ height: `${pct}%` }}
+                        title={`${b.date}: ${b.openCount} open risks`}
+                      />
+                      <span className="text-[11px] font-medium text-neutral-500 dark:text-neutral-400">
+                        {b.label}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })()}
+        </div>
+
+        <div className="lg:col-span-5 rounded-2xl border border-neutral-200 bg-white p-6 dark:border-neutral-800 dark:bg-[#0F172A]">
+          <h2 className="text-base font-bold text-neutral-950 dark:text-white">
+            Top Teams by Open Risk
+          </h2>
+          <p className="text-xs text-neutral-500 dark:text-neutral-400">
+            Ranked by Critical/High exposure first
+          </p>
+          {(data.topTeamsByOpenRisk ?? []).length === 0 ? (
+            <p className="mt-6 text-xs text-neutral-500 dark:text-neutral-400">
+              No open risks assigned to teams yet.
+            </p>
+          ) : (
+            <div className="mt-4 overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-neutral-200 text-neutral-500 dark:border-neutral-800 dark:text-neutral-400">
+                  <tr>
+                    <th className="pb-2 pr-3 font-semibold">Team</th>
+                    <th className="pb-2 pr-3 text-right font-semibold">Open</th>
+                    <th className="pb-2 pr-3 text-right font-semibold">Crit/High</th>
+                    <th className="pb-2 text-right font-semibold">Overdue</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-neutral-200 dark:divide-neutral-800">
+                  {data.topTeamsByOpenRisk.map((t) => (
+                    <tr key={t.team}>
+                      <td className="py-2.5 pr-3 font-semibold text-neutral-950 dark:text-white">
+                        {t.team}
+                      </td>
+                      <td className="py-2.5 pr-3 text-right font-mono tabular-nums">
+                        {t.openCount}
+                      </td>
+                      <td className="py-2.5 pr-3 text-right font-mono tabular-nums font-semibold">
+                        {t.criticalHigh}
+                      </td>
+                      <td className="py-2.5 text-right font-mono tabular-nums">
+                        {t.overdue > 0 ? (
+                          <span className="font-bold text-red-700 dark:text-red-400">{t.overdue}</span>
+                        ) : (
+                          '0'
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       </div>
 

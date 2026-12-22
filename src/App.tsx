@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AiAssistantWidget } from './components/AiAssistantWidget';
-import { CartoonClickBurst } from './components/CartoonEffects';
 import { CommandPalette } from './components/CommandPalette';
 import { Layout } from './components/Layout';
 import { SecurityLayout } from './components/security/SecurityLayout';
@@ -18,8 +17,14 @@ import { ProfileSetupPage } from './pages/ProfileSetupPage';
 import { ResultsPage } from './pages/ResultsPage';
 import { ToolsPage } from './pages/ToolsPage';
 import { WorkspacePage } from './pages/WorkspacePage';
+import { PosterPage } from './pages/PosterPage';
+import { TrustPage } from './pages/TrustPage';
 import { AiAssistantPage } from './pages/security/AiAssistantPage';
+import { AuditDataPage } from './pages/security/AuditDataPage';
 import { AuthPage } from './pages/security/AuthPage';
+import { CompliancePage } from './pages/security/CompliancePage';
+import { DigestPage } from './pages/security/DigestPage';
+import { DocumentsHubPage } from './pages/security/DocumentsHubPage';
 import { FindingDetailPage } from './pages/security/FindingDetailPage';
 import { FindingsPage } from './pages/security/FindingsPage';
 import { IntegrationsPage } from './pages/security/IntegrationsPage';
@@ -50,6 +55,8 @@ const STATIC_ROUTES = new Set<string>([
   '/privacy',
   '/terms',
   '/contact',
+  '/trust',
+  '/poster',
   '/auth',
   '/profile-setup',
   '/profile',
@@ -57,6 +64,10 @@ const STATIC_ROUTES = new Set<string>([
   '/security',
   '/security/repositories',
   '/security/findings',
+  '/security/documents',
+  '/security/compliance',
+  '/security/digest',
+  '/security/audit',
   '/security/assistant',
   '/security/scans',
   '/security/reports',
@@ -267,7 +278,6 @@ function AppInner() {
       <>
         <ProfileSetupPage onNavigate={(r) => navigate(r)} onToast={pushToast} />
         <ToastContainer toasts={toasts} onDismiss={dismissToast} />
-        <CartoonClickBurst />
       </>
     );
   }
@@ -352,6 +362,12 @@ function AppInner() {
               }}
               onToast={pushToast}
             />
+          )}
+          {route === '/security/documents' && <DocumentsHubPage onToast={pushToast} />}
+          {route === '/security/compliance' && <CompliancePage onToast={pushToast} />}
+          {route === '/security/digest' && <DigestPage onNavigate={(r) => navigate(r)} />}
+          {route === '/security/audit' && (
+            <AuditDataPage onNavigate={(r) => navigate(r)} onToast={pushToast} />
           )}
           {route === '/security/assistant' && (
             <AiAssistantPage initialFindingId={assistantFindingId} onToast={pushToast} />
@@ -449,6 +465,8 @@ function AppInner() {
         {route === '/privacy' && <PrivacyPage />}
         {route === '/terms' && <TermsPage />}
         {route === '/contact' && <ContactPage />}
+        {route === '/trust' && <TrustPage onNavigate={(r) => navigate(r)} />}
+        {route === '/poster' && <PosterPage onNavigate={(r) => navigate(r)} />}
       </Layout>
 
       <CommandPalette
@@ -459,7 +477,6 @@ function AppInner() {
 
       <AiAssistantWidget currentRoute={route} onNavigate={(r, tab) => navigate(r, tab)} />
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
-      <CartoonClickBurst />
     </>
   );
 }

@@ -389,7 +389,7 @@ export function HomePage({
               <button
                 type="button"
                 onClick={() => onNavigateWithTab(firebaseUser ? '/security' : '/auth')}
-                className="cartoon-pop inline-flex min-h-[46px] items-center gap-2 rounded-xl border-2 border-neutral-950 bg-neutral-950 px-5 text-sm font-bold text-white whitespace-nowrap hover:bg-[#E11D48] hover:border-[#E11D48] dark:border-white dark:bg-white dark:text-neutral-950 dark:hover:bg-[#E11D48] dark:hover:border-[#E11D48] dark:hover:text-white"
+                className="inline-flex min-h-[46px] items-center gap-2 rounded-xl bg-neutral-950 px-5 text-sm font-semibold text-white whitespace-nowrap transition-colors hover:bg-neutral-800 active:scale-[0.985] dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200"
               >
                 <ShieldCheck className="h-4 w-4" aria-hidden="true" />
                 <span>{firebaseUser ? 'Open Dashboard' : 'Launch Workspace'}</span>
@@ -399,7 +399,7 @@ export function HomePage({
               <button
                 type="button"
                 onClick={() => onNavigateWithTab('/workspace', 'prd')}
-                className="cartoon-pop inline-flex min-h-[46px] items-center gap-2 rounded-xl border-2 border-neutral-950 bg-white px-5 text-sm font-bold text-neutral-950 whitespace-nowrap dark:border-neutral-600 dark:bg-[#0F172A] dark:text-white"
+                className="inline-flex min-h-[46px] items-center gap-2 rounded-xl border border-neutral-300 bg-white px-5 text-sm font-semibold text-neutral-950 whitespace-nowrap transition-colors hover:border-neutral-400 hover:bg-neutral-50 active:scale-[0.985] dark:border-neutral-700 dark:bg-neutral-950 dark:text-white dark:hover:bg-neutral-900"
               >
                 <Briefcase className="h-4 w-4" aria-hidden="true" />
                 <span>Company Ops Tools</span>
@@ -587,7 +587,7 @@ export function HomePage({
               <button
                 type="button"
                 onClick={() => onNavigateWithTab(activeStage.route)}
-                className="cartoon-pop inline-flex min-h-[42px] items-center gap-2 rounded-xl border-2 border-neutral-950 bg-neutral-950 px-4 text-sm font-bold text-white hover:bg-[#1D4ED8] hover:border-[#1D4ED8] dark:border-white dark:bg-white dark:text-neutral-950 dark:hover:bg-[#2563EB] dark:hover:border-[#2563EB] dark:hover:text-white"
+                className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-neutral-950 px-4 text-sm font-semibold text-white transition-colors hover:bg-neutral-800 active:scale-[0.985] dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200"
               >
                 <span>{activeStage.ctaLabel}</span>
                 <ArrowRight className="h-4 w-4" aria-hidden="true" />
@@ -768,10 +768,10 @@ export function HomePage({
       </section>
 
       {/* Final section: Watch Intro Video (preserved as requested) */}
-      <section className="border-t-2 border-neutral-950 bg-white dark:border-neutral-800 dark:bg-[#090D16]">
+      <section className="border-t border-neutral-200 bg-white dark:border-neutral-800 dark:bg-[#090D16]">
         <div className="mx-auto flex max-w-6xl flex-col items-start justify-between gap-6 px-4 py-14 sm:flex-row sm:items-center sm:px-6">
           <div className="max-w-xl space-y-2">
-            <p className="font-mono text-xs font-bold uppercase tracking-wider text-[#1D4ED8] tabular-nums dark:text-[#60A5FA]">
+            <p className="font-mono text-xs font-semibold uppercase tracking-wider text-neutral-500 tabular-nums dark:text-neutral-400">
               42-second vertical intro
             </p>
             <h2 className="text-2xl font-bold tracking-tight text-neutral-950 sm:text-3xl dark:text-white">
@@ -785,7 +785,7 @@ export function HomePage({
             <button
               type="button"
               onClick={() => onNavigateWithTab('/intro')}
-              className="cartoon-pop inline-flex min-h-[46px] items-center gap-2 rounded-xl border-2 border-neutral-950 bg-neutral-950 px-5 py-2.5 text-sm font-bold text-white hover:bg-[#E11D48] hover:border-[#E11D48] dark:border-white dark:bg-white dark:text-neutral-950 dark:hover:bg-[#E11D48] dark:hover:border-[#E11D48] dark:hover:text-white"
+              className="inline-flex min-h-[46px] items-center gap-2 rounded-xl bg-neutral-950 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-neutral-800 active:scale-[0.985] dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200"
             >
               <Play className="h-4 w-4" aria-hidden="true" />
               <span>Watch intro video</span>

@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Loader2, UserPlus } from 'lucide-react';
 import { StatusTag } from '../../components/security/SecurityIndicators';
-import { useSecurityAuth } from '../../contexts/SecurityAuthContext';
+import { useSecurityAuth, type WorkspaceRole } from '../../contexts/SecurityAuthContext';
+import { RoleBadge } from '../../components/security/SecurityIndicators';
 
 interface MemberRow {
   membershipId: number;
   userId: number | null;
   invitedEmail: string;
-  role: 'admin' | 'developer';
+  role: WorkspaceRole;
   status: string;
   displayName: string | null;
   jobTitle: string | null;
@@ -23,6 +24,36 @@ interface AuditRow {
   createdAt: string;
 }
 
+const ROLE_OPTIONS: Array<{ value: WorkspaceRole; label: string; summary: string }> = [
+  {
+    value: 'admin',
+    label: 'Admin',
+    summary: 'Full access, team/roles, workspace settings, delete workspace, SLA policy, accept risk.',
+  },
+  {
+    value: 'security_lead',
+    label: 'Security Lead',
+    summary: 'Triage, assign, SLA policy, escalate, approve accepted risk, Answer Library, compliance.',
+  },
+  {
+    value: 'engineer',
+    label: 'Engineer',
+    summary: 'Work on findings, update status, complete playbooks, comment, upload scans, draft answers.',
+  },
+  {
+    value: 'viewer',
+    label: 'Viewer',
+    summary: 'Read-only access to dashboards, Risk Inbox, digest, compliance prep, and audit logs.',
+  },
+];
+
+function normalizeRole(role: string): WorkspaceRole {
+  if (role === 'admin' || role === 'security_lead' || role === 'engineer' || role === 'viewer') {
+    return role;
+  }
+  return 'engineer';
+}
+
 export function TeamPage({
   onToast,
 }: {
@@ -32,7 +63,7 @@ export function TeamPage({
   const [members, setMembers] = useState<MemberRow[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditRow[]>([]);
   const [inviteEmail, setInviteEmail] = useState('');
-  const [inviteRole, setInviteRole] = useState<'admin' | 'developer'>('developer');
+  const [inviteRole, setInviteRole] = useState<WorkspaceRole>('engineer');
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
@@ -42,7 +73,9 @@ export function TeamPage({
     ]);
     if (mRes.ok) {
       const mJson = await mRes.json();
-      setMembers(mJson.members ?? []);
+      setMembers(
+        (mJson.members ?? []).map((m: MemberRow) => ({ ...m, role: normalizeRole(m.role) }))
+      );
     }
     if (aRes.ok) {
       const aJson = await aRes.json();
@@ -74,7 +107,7 @@ export function TeamPage({
     }
   };
 
-  const handleRoleChange = async (membershipId: number, role: 'admin' | 'developer') => {
+  const handleRoleChange = async (membershipId: number, role: WorkspaceRole) => {
     try {
       const res = await apiFetch(`/api/security/team/${membershipId}`, {
         method: 'PATCH',
@@ -96,8 +129,22 @@ export function TeamPage({
           Team & Access Control
         </h1>
         <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
-          Manage company workspace members, Admin vs Developer RBAC roles, and review audit activity history.
+          Permissions for Admin, Security Lead, Engineer, and Viewer are enforced on the server for every API request — never only hidden in the UI.
         </p>
+      </div>
+
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        {ROLE_OPTIONS.map((r) => (
+          <div
+            key={r.value}
+            className="rounded-2xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-[#0F172A]"
+          >
+            <RoleBadge role={r.value} />
+            <p className="mt-2 text-xs leading-relaxed text-neutral-600 dark:text-neutral-400">
+              {r.summary}
+            </p>
+          </div>
+        ))}
       </div>
 
       {activeOrg?.role === 'admin' && (
@@ -109,21 +156,28 @@ export function TeamPage({
             Invite Team Member
           </h2>
           <div className="flex flex-wrap gap-3">
+            <label htmlFor="invite-email" className="sr-only">Member email</label>
             <input
+              id="invite-email"
               type="email"
               required
               value={inviteEmail}
               onChange={(e) => setInviteEmail(e.target.value)}
-              placeholder="developer@company.com"
-              className="flex-1 min-w-[220px] rounded-xl border border-neutral-300 bg-white px-3.5 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-950 dark:text-white"
+              placeholder="engineer@company.com"
+              className="flex-1 min-w-[220px] rounded-xl border border-neutral-300 bg-white px-3.5 py-2 text-sm text-neutral-950 dark:border-neutral-700 dark:bg-neutral-950 dark:text-white"
             />
+            <label htmlFor="invite-role" className="sr-only">Member role</label>
             <select
+              id="invite-role"
               value={inviteRole}
-              onChange={(e) => setInviteRole(e.target.value as 'admin' | 'developer')}
-              className="rounded-xl border border-neutral-300 bg-white px-3.5 py-2 text-sm dark:border-neutral-700 dark:bg-neutral-950 dark:text-white"
+              onChange={(e) => setInviteRole(normalizeRole(e.target.value))}
+              className="rounded-xl border border-neutral-300 bg-white px-3.5 py-2 text-sm text-neutral-950 dark:border-neutral-700 dark:bg-neutral-950 dark:text-white"
             >
-              <option value="developer">Developer</option>
-              <option value="admin">Admin</option>
+              {ROLE_OPTIONS.map((r) => (
+                <option key={r.value} value={r.value}>
+                  {r.label}
+                </option>
+              ))}
             </select>
             <button
               type="submit"
@@ -162,17 +216,21 @@ export function TeamPage({
                   <td className="py-3">
                     {activeOrg?.role === 'admin' ? (
                       <select
+                        aria-label={`Role for ${m.invitedEmail}`}
                         value={m.role}
                         onChange={(e) =>
-                          void handleRoleChange(m.membershipId, e.target.value as 'admin' | 'developer')
+                          void handleRoleChange(m.membershipId, normalizeRole(e.target.value))
                         }
-                        className="rounded-lg border border-neutral-300 bg-white px-2.5 py-1 text-xs font-semibold dark:border-neutral-700 dark:bg-neutral-950 dark:text-white"
+                        className="rounded-lg border border-neutral-300 bg-white px-2.5 py-1 text-xs font-semibold text-neutral-950 dark:border-neutral-700 dark:bg-neutral-950 dark:text-white"
                       >
-                        <option value="developer">Developer</option>
-                        <option value="admin">Admin</option>
+                        {ROLE_OPTIONS.map((r) => (
+                          <option key={r.value} value={r.value}>
+                            {r.label}
+                          </option>
+                        ))}
                       </select>
                     ) : (
-                      <span className="capitalize font-semibold">{m.role}</span>
+                      <RoleBadge role={m.role} />
                     )}
                   </td>
                 </tr>

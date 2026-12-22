@@ -49,6 +49,7 @@ export function Layout({
 
   const infoLinks: Array<{ route: AppRoute; label: string }> = [
     { route: '/about', label: t.nav.about },
+    { route: '/trust', label: 'Security & Trust' },
     { route: '/privacy', label: t.nav.privacy },
     { route: '/terms', label: t.nav.terms },
     { route: '/contact', label: t.nav.contact },
@@ -68,7 +69,7 @@ export function Layout({
         Skip to content
       </a>
 
-      <header className="sticky top-0 z-40 border-b-2 border-neutral-950 bg-white dark:border-[#E11D48]/70 dark:bg-[#090D16]">
+      <header className="sticky top-0 z-40 border-b border-neutral-200 bg-white dark:border-neutral-800 dark:bg-[#090D16]">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
           {/* Zone 1: Brand icon + COMMONLY wordmark */}
           <button
@@ -98,10 +99,10 @@ export function Layout({
                   type="button"
                   onClick={() => handleNav(item.route)}
                   aria-current={active ? 'page' : undefined}
-                  className={`min-h-[44px] px-1 whitespace-nowrap shrink-0 border-b-[3px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#2563EB] ${
+                  className={`min-h-[44px] px-1 whitespace-nowrap shrink-0 border-b-2 transition-colors focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-neutral-950 dark:focus-visible:outline-white ${
                     active
-                      ? 'border-[#E11D48] text-[#E11D48] dark:border-[#FB7185] dark:text-[#FB7185]'
-                      : 'border-transparent text-neutral-700 hover:border-[#2563EB] hover:text-[#1D4ED8] dark:text-neutral-300 dark:hover:border-[#60A5FA] dark:hover:text-[#60A5FA]'
+                      ? 'border-neutral-950 text-neutral-950 dark:border-white dark:text-white'
+                      : 'border-transparent text-neutral-600 hover:border-neutral-300 hover:text-neutral-950 dark:text-neutral-400 dark:hover:border-neutral-700 dark:hover:text-white'
                   }`}
                 >
                   {item.label}
@@ -157,7 +158,7 @@ export function Layout({
                     : '/auth'
                 )
               }
-              className="cartoon-pop inline-flex min-h-[38px] items-center gap-2 rounded-xl border-2 border-neutral-950 bg-neutral-950 px-3 text-xs font-bold text-white whitespace-nowrap shrink-0 hover:bg-[#E11D48] hover:border-[#E11D48] dark:border-white dark:bg-white dark:text-neutral-950 dark:hover:bg-[#E11D48] dark:hover:border-[#E11D48] dark:hover:text-white"
+              className="inline-flex min-h-[38px] items-center gap-2 rounded-xl bg-neutral-950 px-3.5 text-xs font-semibold text-white whitespace-nowrap shrink-0 transition-colors hover:bg-neutral-800 active:scale-[0.985] dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200"
             >
               {firebaseUser ? (
                 <>
@@ -208,8 +209,8 @@ export function Layout({
                     aria-current={active ? 'page' : undefined}
                     className={`flex min-h-[42px] w-full items-center rounded-xl px-3 text-left text-sm font-semibold transition-colors ${
                       active
-                        ? 'bg-[#E11D48] text-white'
-                        : 'text-neutral-700 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-[#0F172A]'
+                        ? 'bg-neutral-950 text-white dark:bg-white dark:text-neutral-950'
+                        : 'text-neutral-700 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-900'
                     }`}
                   >
                     {item.label}
@@ -241,7 +242,7 @@ export function Layout({
         {children}
       </main>
 
-      <footer className="border-t-2 border-neutral-950 bg-neutral-50 transition-colors duration-200 dark:border-[#1D4ED8]/70 dark:bg-[#0C1220]">
+      <footer className="border-t border-neutral-200 bg-[#F7F7F5] transition-colors duration-200 dark:border-neutral-800 dark:bg-[#0B0F17]">
         <div className="mx-auto max-w-6xl px-4 py-12 sm:px-6">
           <div className="grid gap-10 md:grid-cols-12">
             <div className="space-y-3 md:col-span-5">
@@ -251,7 +252,7 @@ export function Layout({
                   COMMONLY
                 </span>
               </div>
-              <p className="text-xs font-extrabold tracking-wider text-[#E11D48] dark:text-[#FB7185]">
+              <p className="text-xs font-semibold tracking-wider text-neutral-950 dark:text-neutral-200">
                 KNOW YOUR RISKS. FIX PROBLEMS FASTER.
               </p>
               <p className="max-w-sm text-sm text-neutral-600 dark:text-neutral-300">
@@ -263,14 +264,14 @@ export function Layout({
                   target="_blank"
                   rel="noopener noreferrer"
                   aria-label="Follow COMMONLY on LinkedIn (opens in a new tab)"
-                  className="cartoon-pop inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-neutral-300 bg-white px-3 text-xs font-semibold text-neutral-950 dark:border-neutral-700 dark:bg-[#0F172A] dark:text-white"
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-neutral-300 bg-white px-3 text-xs font-semibold text-neutral-950 transition-colors hover:border-neutral-400 active:border-[#2563EB] focus:border-[#2563EB] focus-visible:border-[#2563EB] focus-visible:outline-none dark:border-neutral-700 dark:bg-[#0F172A] dark:text-white dark:hover:border-neutral-600 dark:active:border-[#60A5FA] dark:focus:border-[#60A5FA] dark:focus-visible:border-[#60A5FA]"
                 >
                   <span>LinkedIn</span>
                   <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
                 </a>
                 <a
                   href="mailto:connectcommonly@gmail.com"
-                  className="cartoon-pop inline-flex min-h-[38px] items-center gap-2 rounded-xl border border-neutral-300 bg-white px-3 text-xs font-semibold text-neutral-950 dark:border-neutral-700 dark:bg-[#0F172A] dark:text-white"
+                  className="inline-flex min-h-[38px] items-center gap-2 rounded-xl border border-neutral-300 bg-white px-3 text-xs font-semibold text-neutral-950 transition-colors hover:border-neutral-400 active:border-[#2563EB] focus:border-[#2563EB] focus-visible:border-[#2563EB] focus-visible:outline-none dark:border-neutral-700 dark:bg-[#0F172A] dark:text-white dark:hover:border-neutral-600 dark:active:border-[#60A5FA] dark:focus:border-[#60A5FA] dark:focus-visible:border-[#60A5FA]"
                 >
                   <Mail className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span>connectcommonly@gmail.com</span>

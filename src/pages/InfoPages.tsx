@@ -47,7 +47,7 @@ export function AboutPage({ onNavigate }: { onNavigate: (route: AppRoute) => voi
           href="https://www.linkedin.com/company/commonly1/"
           target="_blank"
           rel="noopener noreferrer"
-          className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-neutral-300 px-5 py-2.5 text-sm font-medium text-neutral-800 transition-colors hover:border-neutral-950 dark:border-neutral-700 dark:text-neutral-200 dark:hover:border-white"
+          className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-neutral-300 px-5 py-2.5 text-sm font-medium text-neutral-800 transition-colors hover:border-neutral-400 active:border-[#2563EB] focus:border-[#2563EB] focus-visible:border-[#2563EB] focus-visible:outline-none dark:border-neutral-700 dark:text-neutral-200 dark:hover:border-neutral-600 dark:active:border-[#60A5FA] dark:focus:border-[#60A5FA] dark:focus-visible:border-[#60A5FA]"
         >
           <svg
             viewBox="0 0 24 24"
@@ -210,7 +210,7 @@ export function ContactPage() {
             target="_blank"
             rel="noopener noreferrer"
             aria-label="Visit COMMONLY on LinkedIn (opens in a new tab)"
-            className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-neutral-200 bg-white px-4 text-sm font-medium text-neutral-900 transition-colors hover:border-neutral-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-950 dark:border-neutral-800 dark:bg-[#121212] dark:text-neutral-100 dark:hover:border-white dark:focus-visible:outline-white"
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-neutral-200 bg-white px-4 text-sm font-medium text-neutral-900 transition-colors hover:border-neutral-400 active:border-[#2563EB] focus:border-[#2563EB] focus-visible:border-[#2563EB] focus-visible:outline-none dark:border-neutral-800 dark:bg-[#121212] dark:text-neutral-100 dark:hover:border-neutral-600 dark:active:border-[#60A5FA] dark:focus:border-[#60A5FA] dark:focus-visible:border-[#60A5FA]"
           >
             <svg
               viewBox="0 0 24 24"

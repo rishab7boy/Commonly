@@ -4,13 +4,18 @@ import { createHmac } from 'node:crypto';
 import { redactSecrets, maskSecretSample } from '../src/services/security/secretRedactor.ts';
 import {
   calculateSecurityHealth,
+  computeDedupeKey,
+  computeDueDateFromSla,
   evaluateFindingRisk,
+  parseSlaPolicy,
 } from '../src/services/security/riskEngine.ts';
 import {
   normalizeOsvReport,
   normalizeTrivyReport,
 } from '../src/services/security/scannerNormalizer.ts';
 import { verifyGitHubWebhookSignature } from '../src/services/security/githubService.ts';
+import { buildTicketDraft, suggestPlaybookForFinding } from '../src/services/security/playbooks.ts';
+import { matchQuestionToLibrary } from '../src/services/security/questionnaireMatcher.ts';
 
 test('secretRedactor strips GitHub tokens, AWS keys, PEM keys, and DB URIs', () => {
   const sample = [
@@ -167,4 +172,107 @@ test('verifyGitHubWebhookSignature validates HMAC-SHA256 with timingSafeEqual', 
   assert.equal(verifyGitHubWebhookSignature(payload, validSig, secret), true);
   assert.equal(verifyGitHubWebhookSignature(payload, invalidSig, secret), false);
   assert.equal(verifyGitHubWebhookSignature(payload, undefined, secret), false);
+});
+
+test('computeDedupeKey groups identical asset and cause into one risk key', () => {
+  const k1 = computeDedupeKey({
+    findingType: 'vulnerability',
+    asset: 'acme/api:package-lock.json:braces',
+    cveId: 'CVE-2024-4068',
+    title: 'ReDoS in braces',
+  });
+  const k2 = computeDedupeKey({
+    findingType: 'vulnerability',
+    asset: 'ACME/API:package-lock.json:braces',
+    cveId: 'CVE-2024-4068',
+    title: 'ReDoS in braces (duplicate)',
+  });
+  assert.equal(k1, k2);
+});
+
+test('SLA policy parser and due date calculation enforce safe bounds', () => {
+  const policy = parseSlaPolicy(JSON.stringify({ slaPolicy: { critical: 5, high: 999, medium: 21 } }));
+  assert.equal(policy.critical, 5);
+  assert.equal(policy.high, 14); // out-of-range rejected back to default
+  assert.equal(policy.medium, 21);
+  assert.equal(policy.low, 90);
+
+  const due = computeDueDateFromSla('critical', policy, new Date('2026-01-01T00:00:00Z'));
+  assert.equal(due.slaDays, 5);
+  assert.equal(due.dueDate, '2026-01-06');
+});
+
+test('riskEngine increases score for older unresolved findings and returns plain-English factors', () => {
+  const base = {
+    severity: 'high' as const,
+    exploitAvailable: false,
+    activelyExploited: false,
+    environment: 'production' as const,
+    internetExposed: false,
+    hasFix: true,
+    businessCriticality: 'medium' as const,
+    findingType: 'vulnerability' as const,
+  };
+  const fresh = evaluateFindingRisk({ ...base, ageDays: 1 });
+  const stale = evaluateFindingRisk({ ...base, ageDays: 65 });
+  assert.ok(stale.score > fresh.score);
+  assert.ok(Array.isArray(stale.factors) && stale.factors.length >= 4);
+});
+
+test('questionnaireMatcher never guesses low-confidence questions', () => {
+  const library = [
+    {
+      id: 1,
+      category: 'Encryption',
+      question: 'Do you encrypt customer data at rest and in transit?',
+      answer: 'Data is encrypted in transit via HTTPS/TLS and at rest on managed Cloud SQL storage.',
+      sourcePolicy: 'Data Protection Policy',
+      version: 2,
+      status: 'approved',
+      reviewByDate: '2027-06-01',
+    },
+  ];
+  const matched = matchQuestionToLibrary('How do you encrypt customer data at rest?', library);
+  assert.equal(matched.needsHumanReview, false);
+  assert.ok(matched.answerText.includes('HTTPS/TLS'));
+  assert.ok(matched.confidence >= 55);
+
+  const unmatched = matchQuestionToLibrary('Do you offer onsite penetration testing in Zurich?', library);
+  assert.equal(unmatched.needsHumanReview, true);
+  assert.equal(unmatched.answerText, '');
+});
+
+test('playbooks suggest appropriate checklist and generate stub ticket markdown', () => {
+  assert.equal(suggestPlaybookForFinding('secret', 'Stripe key leaked'), 'exposed_secret');
+  assert.equal(suggestPlaybookForFinding('vulnerability', 'CVE in lodash'), 'dependency_upgrade');
+  assert.equal(suggestPlaybookForFinding('misconfiguration', 'Public S3 bucket'), 'public_storage_bucket');
+
+  const draft = buildTicketDraft({
+    provider: 'github',
+    findingCode: 'FND-001',
+    title: 'Leaked API token',
+    severity: 'critical',
+    asset: '.env',
+    repoFullName: 'acme/api',
+    priorityScore: 95,
+    priorityReasons: ['Exposed secret in production repo'],
+    remediation: 'Rotate and revoke immediately.',
+    ownerEmail: 'owner@acme.com',
+    team: 'Platform',
+    dueDate: '2026-01-10',
+    playbookSteps: [
+      {
+        id: 'rotate',
+        label: 'Rotate the credential',
+        detail: 'Generate a new key and deploy via env vars.',
+        completed: false,
+        completedByEmail: null,
+        completedAt: null,
+      },
+    ],
+  });
+  assert.equal(draft.provider, 'github');
+  assert.ok(draft.title.includes('[CRITICAL]'));
+  assert.ok(draft.bodyMarkdown.includes('Rotate the credential'));
+  assert.ok(draft.stubNotice.toLowerCase().includes('coming soon'));
 });

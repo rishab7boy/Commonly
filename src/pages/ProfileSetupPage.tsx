@@ -117,15 +117,15 @@ export function ProfileSetupPage({ onNavigate, onToast }: ProfileSetupPageProps)
     'mt-1 w-full rounded-xl border border-neutral-300 bg-white px-3.5 py-2.5 text-sm text-neutral-950 focus:border-[#1D4ED8] focus:bg-white focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-white dark:focus:border-[#60A5FA] dark:focus:bg-neutral-950';
 
   return (
-    <div className="web-hero-bg min-h-screen flex flex-col justify-center px-4 py-10">
+    <div className="min-h-screen flex flex-col justify-center bg-[#F7F7F5] px-4 py-10 dark:bg-[#0A0A0A]">
       <div className="mx-auto w-full max-w-xl">
-        <div className="rounded-2xl border-2 border-neutral-950 bg-white p-6 shadow-[6px_6px_0_#0A0A0A] sm:p-8 dark:border-neutral-700 dark:bg-[#0F172A] dark:shadow-[6px_6px_0_#E11D48]">
+        <div className="rounded-2xl border border-neutral-200 bg-white p-6 shadow-sm sm:p-8 dark:border-neutral-800 dark:bg-[#111111]">
           {/* Header */}
           <div className="flex items-start justify-between gap-4">
             <div className="flex items-center gap-3">
               <BrandMark size={32} />
               <div>
-                <h1 className="text-xl font-extrabold tracking-tight text-neutral-950 dark:text-white">
+                <h1 className="text-xl font-semibold tracking-tight text-neutral-950 dark:text-white">
                   Create your Commonly profile
                 </h1>
                 <p className="text-xs text-neutral-500 dark:text-neutral-400">
@@ -137,7 +137,7 @@ export function ProfileSetupPage({ onNavigate, onToast }: ProfileSetupPageProps)
             <button
               type="button"
               onClick={() => void signOutUser().then(() => onNavigate('/'))}
-              className="inline-flex items-center gap-1 rounded-lg border border-neutral-200 px-2.5 py-1.5 text-xs font-semibold text-neutral-600 hover:border-[#E11D48] hover:text-[#E11D48] dark:border-neutral-700 dark:text-neutral-300"
+              className="inline-flex items-center gap-1 rounded-lg border border-neutral-200 px-2.5 py-1.5 text-xs font-medium text-neutral-600 transition-colors hover:border-neutral-400 hover:text-neutral-950 dark:border-neutral-700 dark:text-neutral-300 dark:hover:text-white"
             >
               <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Sign out</span>
@@ -145,7 +145,7 @@ export function ProfileSetupPage({ onNavigate, onToast }: ProfileSetupPageProps)
           </div>
 
           {/* Live profile card preview */}
-          <div className="mt-6 flex items-center gap-4 rounded-2xl border-2 border-neutral-950 bg-neutral-50 p-4 dark:border-neutral-700 dark:bg-[#0C1220]">
+          <div className="mt-6 flex items-center gap-4 rounded-2xl border border-neutral-200 bg-neutral-50 p-4 dark:border-neutral-800 dark:bg-neutral-900">
             <UserAvatar
               displayName={displayName}
               username={username}
@@ -327,7 +327,7 @@ export function ProfileSetupPage({ onNavigate, onToast }: ProfileSetupPageProps)
             <button
               type="submit"
               disabled={saving || usernameState.checking || !usernameState.available}
-              className="cartoon-pop flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl border-2 border-neutral-950 bg-[#E11D48] px-5 text-sm font-extrabold text-white disabled:opacity-50 dark:border-white"
+              className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-neutral-950 px-5 text-sm font-semibold text-white transition-colors hover:bg-neutral-800 active:scale-[0.99] disabled:opacity-50 dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200"
             >
               {saving ? (
                 <Loader2 className="h-4 w-4 animate-spin" />

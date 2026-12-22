@@ -15,7 +15,14 @@ export function OrgSettingsPage({
   const [displayName, setDisplayName] = useState('');
   const [jobTitle, setJobTitle] = useState('');
   const [bio, setBio] = useState('');
+  const [slaCritical, setSlaCritical] = useState('7');
+  const [slaHigh, setSlaHigh] = useState('14');
+  const [slaMedium, setSlaMedium] = useState('30');
+  const [slaLow, setSlaLow] = useState('90');
   const [saving, setSaving] = useState(false);
+  const [savingSla, setSavingSla] = useState(false);
+
+  const canEditSla = activeOrg?.role === 'admin' || activeOrg?.role === 'security_lead';
 
   useEffect(() => {
     if (activeOrg) {
@@ -30,6 +37,60 @@ export function OrgSettingsPage({
       setBio(user.bio || '');
     }
   }, [activeOrg, user]);
+
+  useEffect(() => {
+    if (!activeOrg) return;
+    let active = true;
+    void apiFetch('/api/security/org')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (!active || !json?.organisation?.settingsJson) return;
+        try {
+          const parsed = JSON.parse(json.organisation.settingsJson) as {
+            slaPolicy?: { critical?: number; high?: number; medium?: number; low?: number };
+          };
+          if (parsed.slaPolicy) {
+            if (parsed.slaPolicy.critical) setSlaCritical(String(parsed.slaPolicy.critical));
+            if (parsed.slaPolicy.high) setSlaHigh(String(parsed.slaPolicy.high));
+            if (parsed.slaPolicy.medium) setSlaMedium(String(parsed.slaPolicy.medium));
+            if (parsed.slaPolicy.low) setSlaLow(String(parsed.slaPolicy.low));
+          }
+        } catch {
+          // ignore malformed json
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [activeOrg, apiFetch]);
+
+  const handleSaveSla = async (e: FormEvent) => {
+    e.preventDefault();
+    setSavingSla(true);
+    try {
+      const res = await apiFetch('/api/security/sla-policy', {
+        method: 'PATCH',
+        body: JSON.stringify({
+          critical: Number(slaCritical),
+          high: Number(slaHigh),
+          medium: Number(slaMedium),
+          low: Number(slaLow),
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || 'Could not update SLA policy.');
+      setSlaCritical(String(json.slaPolicy.critical));
+      setSlaHigh(String(json.slaPolicy.high));
+      setSlaMedium(String(json.slaPolicy.medium));
+      setSlaLow(String(json.slaPolicy.low));
+      onToast('SLA policy updated for future findings.', 'success');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'SLA save failed.', 'error');
+    } finally {
+      setSavingSla(false);
+    }
+  };
 
   const handleSaveOrg = async (e: FormEvent) => {
     e.preventDefault();
@@ -238,6 +299,65 @@ export function OrgSettingsPage({
           </button>
         </form>
       </div>
+
+      {/* Phase 2 Configurable SLA Policy */}
+      <form
+        onSubmit={handleSaveSla}
+        className="rounded-2xl border border-neutral-200 bg-white p-6 space-y-4 dark:border-neutral-800 dark:bg-[#0F172A]"
+      >
+        <div>
+          <h2 className="text-base font-bold text-neutral-950 dark:text-white">
+            Remediation SLA Policy (Days to Fix)
+          </h2>
+          <p className="mt-1 text-xs text-neutral-600 dark:text-neutral-400">
+            New findings automatically receive a due date based on severity. Anything past its due date is flagged Overdue in the Risk Inbox and Weekly Digest.
+          </p>
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {[
+            { id: 'sla-critical', label: 'Critical (days)', value: slaCritical, setter: setSlaCritical },
+            { id: 'sla-high', label: 'High (days)', value: slaHigh, setter: setSlaHigh },
+            { id: 'sla-medium', label: 'Medium (days)', value: slaMedium, setter: setSlaMedium },
+            { id: 'sla-low', label: 'Low (days)', value: slaLow, setter: setSlaLow },
+          ].map((field) => (
+            <div key={field.id}>
+              <label
+                htmlFor={field.id}
+                className="block text-xs font-semibold text-neutral-700 dark:text-neutral-300"
+              >
+                {field.label}
+              </label>
+              <input
+                id={field.id}
+                type="number"
+                min={1}
+                max={365}
+                required
+                disabled={!canEditSla}
+                value={field.value}
+                onChange={(e) => field.setter(e.target.value)}
+                className="mt-1 w-full rounded-xl border border-neutral-300 bg-white px-3.5 py-2 font-mono text-sm text-neutral-950 disabled:opacity-60 dark:border-neutral-700 dark:bg-neutral-950 dark:text-white"
+              />
+            </div>
+          ))}
+        </div>
+
+        {canEditSla ? (
+          <button
+            type="submit"
+            disabled={savingSla}
+            className="inline-flex items-center gap-2 rounded-xl bg-neutral-950 px-4 py-2 text-xs font-semibold text-white hover:bg-neutral-800 disabled:opacity-60 dark:bg-white dark:text-neutral-950"
+          >
+            {savingSla ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+            <span>Save SLA Policy</span>
+          </button>
+        ) : (
+          <p className="text-xs text-neutral-500">
+            Only workspace Admins or Security Leads can change SLA targets.
+          </p>
+        )}
+      </form>
     </div>
   );
 }

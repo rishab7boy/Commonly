@@ -17,6 +17,12 @@
     overflow-x: hidden;
   }
 
+  button,
+  a,
+  [role="button"] {
+    -webkit-tap-highlight-color: transparent;
+  }
+
   /* Guarantee crisp, readable typed text and caret across every form field in both themes */
   input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']),
   textarea,
@@ -298,13 +304,13 @@
 
 .search-glass-shell:focus-within,
 .search-glass-shell.is-active {
-  border-color: #e11d48;
+  border-color: #0a0a0a;
   box-shadow: none;
 }
 
 .dark .search-glass-shell:focus-within,
 .dark .search-glass-shell.is-active {
-  border-color: #fb7185;
+  border-color: #e5e5e5;
   box-shadow: none;
 }
 
@@ -504,72 +510,70 @@
 }
 
 .cartoon-wiggle-hover:hover {
-  animation: cartoon-wiggle 480ms cubic-bezier(0.34, 1.56, 0.64, 1);
+  animation: none;
 }
 
 .cartoon-pop {
-  transition: transform 220ms cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 180ms ease, background-color 180ms ease, border-color 180ms ease;
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, opacity 150ms ease, transform 120ms ease;
 }
 
 .cartoon-pop:hover:not(:disabled) {
-  transform: translate(-1.5px, -2px) scale(1.03);
-  border-color: #e11d48;
-  box-shadow: 3.5px 3.5px 0 #1d4ed8;
+  opacity: 0.92;
+  box-shadow: none;
 }
 
 .dark .cartoon-pop:hover:not(:disabled) {
-  border-color: #fb7185;
-  box-shadow: 3.5px 3.5px 0 #e11d48;
+  opacity: 0.92;
+  box-shadow: none;
 }
 
 .cartoon-pop:active:not(:disabled) {
-  transform: translate(1px, 1px) scale(0.95);
-  box-shadow: 0 0 0 #0a0a0a;
+  transform: scale(0.985);
+  box-shadow: none;
 }
 
 .dark .cartoon-pop:active:not(:disabled) {
-  box-shadow: 0 0 0 #2563eb;
+  box-shadow: none;
 }
 
 .cartoon-chip {
-  transition: transform 220ms cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 180ms ease, border-color 180ms ease, background-color 180ms ease;
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, transform 120ms ease;
 }
 
 .cartoon-chip:hover:not(:disabled) {
-  transform: translate(-1.5px, -2.5px) rotate(-0.6deg);
-  border-color: #e11d48;
-  box-shadow: 3.5px 3.5px 0 #1d4ed8;
+  border-color: #171717;
+  box-shadow: none;
 }
 
 .dark .cartoon-chip:hover:not(:disabled) {
-  border-color: #fb7185;
-  box-shadow: 3.5px 3.5px 0 #2563eb;
+  border-color: #d4d4d4;
+  box-shadow: none;
 }
 
 .cartoon-chip:active:not(:disabled) {
-  transform: translate(1px, 1px) scale(0.96);
-  box-shadow: 0 0 0 #0a0a0a;
+  transform: scale(0.985);
+  box-shadow: none;
 }
 
 .cartoon-card {
-  border-width: 1.5px;
-  transition: transform 240ms cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 200ms ease, border-color 180ms ease;
+  border-width: 1px;
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), border-color 150ms ease, background-color 150ms ease;
 }
 
 .cartoon-card:hover {
-  transform: translate(-2.5px, -4px) rotate(-0.35deg);
-  border-color: #e11d48;
-  box-shadow: 5px 5px 0 #1d4ed8;
+  transform: translateY(-2px);
+  border-color: #525252;
+  box-shadow: none;
 }
 
 .dark .cartoon-card:hover {
-  border-color: #fb7185;
-  box-shadow: 5px 5px 0 #e11d48;
+  border-color: #737373;
+  box-shadow: none;
 }
 
 .cartoon-card:active {
-  transform: translate(1px, 1px) scale(0.985);
-  box-shadow: 1px 1px 0 #0a0a0a;
+  transform: scale(0.99);
+  box-shadow: none;
 }
 
 /* Original halftone hero background */

@@ -48,6 +48,8 @@ export interface SecurityUserProfile {
   activeOrgId: number | null;
 }
 
+export type WorkspaceRole = 'admin' | 'security_lead' | 'engineer' | 'viewer';
+
 export interface SecurityOrgSummary {
   orgId: number;
   orgName: string;
@@ -55,7 +57,7 @@ export interface SecurityOrgSummary {
   industry: string;
   sizeBand: string;
   onboardingCompleted: boolean;
-  role: 'admin' | 'developer';
+  role: WorkspaceRole;
 }
 
 export interface SecurityCapabilities {

@@ -51,7 +51,7 @@ export const organisationMemberships = pgTable(
       .references(() => organisations.id, { onDelete: 'cascade' }),
     userId: integer('user_id').references(() => users.id, { onDelete: 'cascade' }),
     invitedEmail: text('invited_email').notNull(),
-    role: text('role').notNull().default('developer'), // 'admin' | 'developer'
+    role: text('role').notNull().default('engineer'), // 'admin' | 'security_lead' | 'engineer' | 'viewer' (legacy 'developer' mapped to 'engineer')
     permissionsJson: text('permissions_json').notNull().default('[]'),
     status: text('status').notNull().default('active'), // 'active' | 'invited'
     createdAt: timestamp('created_at').defaultNow().notNull(),
@@ -200,14 +200,22 @@ export const securityFindings = pgTable(
     priorityBucket: text('priority_bucket').notNull().default('P2 Scheduled'),
     priorityAction: text('priority_action').notNull().default('Schedule remediation'),
     priorityReasonsJson: text('priority_reasons_json').notNull().default('[]'),
-    status: text('status').notNull().default('open'), // 'open' | 'in_progress' | 'resolved' | 'accepted_risk'
+    status: text('status').notNull().default('open'), // 'open' | 'in_progress' | 'fixed' | 'verified' | 'accepted_risk' (legacy 'resolved')
     assigneeUserId: integer('assignee_user_id').references(() => users.id, {
       onDelete: 'set null',
     }),
+    team: text('team').notNull().default(''),
+    dedupeKey: text('dedupe_key').notNull().default(''),
+    mergedCount: integer('merged_count').notNull().default(1),
+    slaPolicyDays: integer('sla_policy_days'),
+    escalatedAt: timestamp('escalated_at'),
+    escalatedToEmail: text('escalated_to_email').notNull().default(''),
     dueDate: text('due_date'),
     isDemo: boolean('is_demo').notNull().default(false),
     firstDetectedAt: timestamp('first_detected_at').defaultNow().notNull(),
     lastDetectedAt: timestamp('last_detected_at').defaultNow().notNull(),
+    fixedAt: timestamp('fixed_at'),
+    verifiedAt: timestamp('verified_at'),
     resolvedAt: timestamp('resolved_at'),
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at').defaultNow().notNull(),
@@ -359,6 +367,190 @@ export const notifications = pgTable(
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },
   (t) => [index('idx_notif_org').on(t.orgId), index('idx_notif_user').on(t.userId)]
+);
+
+export const savedRiskViews = pgTable(
+  'saved_risk_views',
+  {
+    id: serial('id').primaryKey(),
+    orgId: integer('org_id')
+      .notNull()
+      .references(() => organisations.id, { onDelete: 'cascade' }),
+    userId: integer('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    filtersJson: text('filters_json').notNull().default('{}'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (t) => [index('idx_saved_views_org').on(t.orgId, t.userId)]
+);
+
+export const playbookRuns = pgTable(
+  'playbook_runs',
+  {
+    id: serial('id').primaryKey(),
+    orgId: integer('org_id')
+      .notNull()
+      .references(() => organisations.id, { onDelete: 'cascade' }),
+    findingId: integer('finding_id')
+      .notNull()
+      .references(() => securityFindings.id, { onDelete: 'cascade' }),
+    playbookType: text('playbook_type').notNull(), // 'exposed_secret' | 'dependency_upgrade' | 'public_storage_bucket'
+    stepsJson: text('steps_json').notNull().default('[]'),
+    ticketStubJson: text('ticket_stub_json').notNull().default('{}'),
+    startedByEmail: text('started_by_email').notNull().default(''),
+    completedAt: timestamp('completed_at'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (t) => [
+    index('idx_playbook_org_finding').on(t.orgId, t.findingId),
+    uniqueIndex('uq_playbook_finding_type').on(t.findingId, t.playbookType),
+  ]
+);
+
+export const answerLibraryEntries = pgTable(
+  'answer_library_entries',
+  {
+    id: serial('id').primaryKey(),
+    orgId: integer('org_id')
+      .notNull()
+      .references(() => organisations.id, { onDelete: 'cascade' }),
+    category: text('category').notNull().default('General Security'),
+    question: text('question').notNull(),
+    currentVersion: integer('current_version').notNull().default(1),
+    ownerEmail: text('owner_email').notNull().default(''),
+    reviewByDate: text('review_by_date'),
+    status: text('status').notNull().default('approved'), // 'approved' | 'draft' | 'needs_review'
+    isSample: boolean('is_sample').notNull().default(false),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (t) => [index('idx_ans_lib_org').on(t.orgId)]
+);
+
+export const answerLibraryVersions = pgTable(
+  'answer_library_versions',
+  {
+    id: serial('id').primaryKey(),
+    orgId: integer('org_id')
+      .notNull()
+      .references(() => organisations.id, { onDelete: 'cascade' }),
+    entryId: integer('entry_id')
+      .notNull()
+      .references(() => answerLibraryEntries.id, { onDelete: 'cascade' }),
+    version: integer('version').notNull(),
+    answer: text('answer').notNull(),
+    sourcePolicy: text('source_policy').notNull().default(''),
+    updatedByEmail: text('updated_by_email').notNull().default(''),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (t) => [index('idx_ans_ver_entry').on(t.entryId)]
+);
+
+export const questionnaires = pgTable(
+  'questionnaires',
+  {
+    id: serial('id').primaryKey(),
+    orgId: integer('org_id')
+      .notNull()
+      .references(() => organisations.id, { onDelete: 'cascade' }),
+    title: text('title').notNull(),
+    sourceName: text('source_name').notNull().default('Pasted questions'),
+    createdByEmail: text('created_by_email').notNull().default(''),
+    isSample: boolean('is_sample').notNull().default(false),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (t) => [index('idx_questionnaires_org').on(t.orgId)]
+);
+
+export const questionnaireItems = pgTable(
+  'questionnaire_items',
+  {
+    id: serial('id').primaryKey(),
+    orgId: integer('org_id')
+      .notNull()
+      .references(() => organisations.id, { onDelete: 'cascade' }),
+    questionnaireId: integer('questionnaire_id')
+      .notNull()
+      .references(() => questionnaires.id, { onDelete: 'cascade' }),
+    questionText: text('question_text').notNull(),
+    answerText: text('answer_text').notNull().default(''),
+    sourceEntryId: integer('source_entry_id').references(() => answerLibraryEntries.id, {
+      onDelete: 'set null',
+    }),
+    sourceLabel: text('source_label').notNull().default(''),
+    confidence: integer('confidence').notNull().default(0), // 0..100
+    needsHumanReview: boolean('needs_human_review').notNull().default(true),
+    status: text('status').notNull().default('needs_review'), // 'matched' | 'needs_review' | 'approved'
+    reviewedByEmail: text('reviewed_by_email').notNull().default(''),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (t) => [index('idx_q_items_questionnaire').on(t.questionnaireId)]
+);
+
+export const complianceControls = pgTable(
+  'compliance_controls',
+  {
+    id: serial('id').primaryKey(),
+    orgId: integer('org_id')
+      .notNull()
+      .references(() => organisations.id, { onDelete: 'cascade' }),
+    framework: text('framework').notNull().default('SOC 2'), // 'SOC 2' | 'ISO 27001'
+    controlCode: text('control_code').notNull(),
+    title: text('title').notNull(),
+    description: text('description').notNull().default(''),
+    ownerEmail: text('owner_email').notNull().default(''),
+    status: text('status').notNull().default('not_started'), // 'not_started' | 'in_progress' | 'evidence_attached' | 'ready_for_review'
+    nextReviewDate: text('next_review_date'),
+    isSample: boolean('is_sample').notNull().default(false),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (t) => [index('idx_controls_org').on(t.orgId)]
+);
+
+export const controlEvidence = pgTable(
+  'control_evidence',
+  {
+    id: serial('id').primaryKey(),
+    orgId: integer('org_id')
+      .notNull()
+      .references(() => organisations.id, { onDelete: 'cascade' }),
+    controlId: integer('control_id')
+      .notNull()
+      .references(() => complianceControls.id, { onDelete: 'cascade' }),
+    evidenceType: text('evidence_type').notNull().default('link'), // 'document' | 'screenshot_note' | 'link'
+    title: text('title').notNull(),
+    contentOrUrl: text('content_or_url').notNull(),
+    addedByEmail: text('added_by_email').notNull().default(''),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (t) => [index('idx_evidence_control').on(t.controlId)]
+);
+
+export const recurringTasks = pgTable(
+  'recurring_tasks',
+  {
+    id: serial('id').primaryKey(),
+    orgId: integer('org_id')
+      .notNull()
+      .references(() => organisations.id, { onDelete: 'cascade' }),
+    taskType: text('task_type').notNull().default('access_review'), // 'access_review' | 'offboarding' | 'backup_test'
+    title: text('title').notNull(),
+    cadence: text('cadence').notNull().default('quarterly'), // 'monthly' | 'quarterly' | 'on_event'
+    ownerEmail: text('owner_email').notNull().default(''),
+    status: text('status').notNull().default('pending'), // 'pending' | 'in_progress' | 'completed'
+    dueDate: text('due_date'),
+    checklistJson: text('checklist_json').notNull().default('[]'),
+    lastCompletedAt: timestamp('last_completed_at'),
+    isSample: boolean('is_sample').notNull().default(false),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (t) => [index('idx_recurring_org').on(t.orgId)]
 );
 
 export const usersRelations = relations(users, ({ many }) => ({

@@ -19,7 +19,12 @@ import {
 } from '../../db/schema.ts';
 import {
   calculateSecurityHealth,
+  computeDedupeKey,
+  computeDueDateFromSla,
   evaluateFindingRisk,
+  isClosedFindingStatus,
+  isOpenFindingStatus,
+  parseSlaPolicy,
   type BusinessCriticality,
   type RepoEnvironment,
   type SeverityLevel,
@@ -112,6 +117,11 @@ export async function createWorkspaceForUser(params: {
         autoScanOnPush: true,
         severityThreshold: 'high',
         retentionDays: 90,
+        slaPolicy: { critical: 7, high: 14, medium: 30, low: 90 },
+        notifications: {
+          emailEnabled: false,
+          slackWebhookConfigured: false,
+        },
       }),
     })
     .returning();
@@ -243,8 +253,21 @@ async function persistNormalizedScanFindings(params: {
   const now = new Date();
   const seenFingerprints: string[] = [];
 
+  const [orgRow] = await db
+    .select({ settingsJson: organisations.settingsJson })
+    .from(organisations)
+    .where(eq(organisations.id, orgId))
+    .limit(1);
+  const slaPolicy = parseSlaPolicy(orgRow?.settingsJson);
+
   for (const item of findings) {
     seenFingerprints.push(item.fingerprint);
+    const dedupeKey = computeDedupeKey({
+      asset: item.packageOrFile,
+      cveId: item.cveId,
+      findingType: item.findingType,
+      title: item.title,
+    });
 
     const [existing] = await db
       .select()
@@ -252,7 +275,14 @@ async function persistNormalizedScanFindings(params: {
       .where(
         and(
           eq(securityFindings.orgId, orgId),
-          eq(securityFindings.fingerprint, item.fingerprint)
+          or(
+            eq(securityFindings.fingerprint, item.fingerprint),
+            and(
+              eq(securityFindings.repositoryId, repositoryId),
+              eq(securityFindings.dedupeKey, dedupeKey),
+              eq(securityFindings.isDemo, isDemo)
+            )
+          )
         )
       )
       .limit(1);
@@ -260,8 +290,23 @@ async function persistNormalizedScanFindings(params: {
     let findingId: number;
 
     if (existing) {
-      const nextStatus =
-        existing.status === 'resolved' ? 'open' : existing.status;
+      const nextStatus = isClosedFindingStatus(existing.status) ? 'open' : existing.status;
+      const isDuplicateAlert = existing.fingerprint !== item.fingerprint;
+      const ageDays = Math.max(
+        0,
+        Math.floor((now.getTime() - new Date(existing.firstDetectedAt).getTime()) / 86_400_000)
+      );
+      const recalculated = evaluateFindingRisk({
+        severity: item.severity,
+        exploitAvailable: item.exploitAvailable,
+        activelyExploited: item.activelyExploited,
+        environment: 'production',
+        internetExposed: true,
+        hasFix: Boolean(item.fixedVersion),
+        businessCriticality: 'high',
+        findingType: item.findingType,
+        ageDays,
+      });
 
       const [updated] = await db
         .update(securityFindings)
@@ -274,12 +319,16 @@ async function persistNormalizedScanFindings(params: {
           remediation: item.remediation,
           exploitAvailable: item.exploitAvailable,
           activelyExploited: item.activelyExploited,
-          priorityScore: item.priorityScore,
-          priorityBucket: item.priorityBucket,
-          priorityAction: item.priorityAction,
+          priorityScore: item.priorityScore || recalculated.score,
+          priorityBucket: item.priorityBucket || recalculated.bucket,
+          priorityAction: item.priorityAction || recalculated.recommendedAction,
           priorityReasonsJson: JSON.stringify(item.priorityReasons),
+          dedupeKey,
+          mergedCount: isDuplicateAlert ? (existing.mergedCount || 1) + 1 : Math.max(1, existing.mergedCount || 1),
           status: nextStatus,
           resolvedAt: nextStatus === 'open' ? null : existing.resolvedAt,
+          fixedAt: nextStatus === 'open' ? null : existing.fixedAt,
+          verifiedAt: nextStatus === 'open' ? null : existing.verifiedAt,
           lastDetectedAt: now,
           updatedAt: now,
         })
@@ -288,8 +337,7 @@ async function persistNormalizedScanFindings(params: {
       findingId = updated.id;
     } else {
       const shortCode = `CMN-${item.sourceScanner === 'trivy' ? 'TRV' : 'OSV'}-${item.fingerprint.slice(0, 6).toUpperCase()}`;
-      const defaultDueDays = item.severity === 'critical' ? 3 : item.severity === 'high' ? 14 : 30;
-      const due = new Date(Date.now() + defaultDueDays * 86400_000).toISOString().slice(0, 10);
+      const { dueDate, slaDays } = computeDueDateFromSla(item.severity, slaPolicy, now);
 
       const [inserted] = await db
         .insert(securityFindings)
@@ -298,6 +346,9 @@ async function persistNormalizedScanFindings(params: {
           repositoryId,
           findingCode: shortCode,
           fingerprint: item.fingerprint,
+          dedupeKey,
+          mergedCount: 1,
+          slaPolicyDays: slaDays,
           sourceScanner: item.sourceScanner,
           findingType: item.findingType,
           title: item.title,
@@ -317,7 +368,7 @@ async function persistNormalizedScanFindings(params: {
           priorityAction: item.priorityAction,
           priorityReasonsJson: JSON.stringify(item.priorityReasons),
           status: 'open',
-          dueDate: due,
+          dueDate,
           isDemo,
           firstDetectedAt: now,
           lastDetectedAt: now,
@@ -330,7 +381,7 @@ async function persistNormalizedScanFindings(params: {
           orgId,
           userId: null,
           title: `${item.severity.toUpperCase()} finding: ${item.title.slice(0, 80)}`,
-          body: `Detected by ${item.sourceScanner} in ${item.packageOrFile}.${isDemo ? ' (Demonstration Mode)' : ''}`,
+          body: `Detected by ${item.sourceScanner} in ${item.packageOrFile}.${isDemo ? ' (Sample data)' : ''}`,
           severity: item.severity,
         });
       }
@@ -366,7 +417,7 @@ async function persistNormalizedScanFindings(params: {
     if (!seenSet.has(prev.fingerprint)) {
       await db
         .update(securityFindings)
-        .set({ status: 'resolved', resolvedAt: now, updatedAt: now })
+        .set({ status: 'verified', verifiedAt: now, fixedAt: prev.fixedAt ?? now, resolvedAt: now, updatedAt: now })
         .where(and(eq(securityFindings.id, prev.id), eq(securityFindings.orgId, orgId)));
       verifiedResolvedCount++;
     }
@@ -681,22 +732,80 @@ export async function getDashboardOverview(orgId: number, scope: 'all' | 'real' 
 
   const todayStr = new Date().toISOString().slice(0, 10);
 
+  const openFindings = scopedFindings.filter((f) => isOpenFindingStatus(f.status));
+  const closedFindings = scopedFindings.filter((f) => isClosedFindingStatus(f.status));
+
+  // Mean time to fix (days) from real timestamps only
+  const fixDurationsDays: number[] = [];
+  for (const f of closedFindings) {
+    const end = f.fixedAt ?? f.verifiedAt ?? f.resolvedAt;
+    if (end && f.firstDetectedAt) {
+      const days = (new Date(end).getTime() - new Date(f.firstDetectedAt).getTime()) / 86_400_000;
+      if (Number.isFinite(days) && days >= 0) fixDurationsDays.push(days);
+    }
+  }
+  const meanTimeToFixDays =
+    fixDurationsDays.length > 0
+      ? Number((fixDurationsDays.reduce((a, b) => a + b, 0) / fixDurationsDays.length).toFixed(1))
+      : null;
+
+  // Top teams by open risk
+  const teamMap = new Map<string, { team: string; openCount: number; criticalHigh: number; overdue: number }>();
+  for (const f of openFindings) {
+    const key = (f.team || '').trim() || 'Unassigned team';
+    const cur = teamMap.get(key) ?? { team: key, openCount: 0, criticalHigh: 0, overdue: 0 };
+    cur.openCount += 1;
+    if (f.severity === 'critical' || f.severity === 'high') cur.criticalHigh += 1;
+    if (f.dueDate && f.dueDate < todayStr) cur.overdue += 1;
+    teamMap.set(key, cur);
+  }
+  const topTeamsByOpenRisk = [...teamMap.values()]
+    .sort((a, b) => b.criticalHigh - a.criticalHigh || b.openCount - a.openCount)
+    .slice(0, 6);
+
+  // Burn-down over the last 6 weekly checkpoints computed from real DB timestamps
+  const nowMs = Date.now();
+  const burndown = Array.from({ length: 6 }, (_, idx) => {
+    const weeksAgo = 5 - idx;
+    const cutoff = new Date(nowMs - weeksAgo * 7 * 86_400_000);
+    let openAtCutoff = 0;
+    for (const f of scopedFindings) {
+      const created = new Date(f.firstDetectedAt).getTime();
+      const closedAt = f.verifiedAt ?? f.fixedAt ?? f.resolvedAt;
+      const closedMs = closedAt ? new Date(closedAt).getTime() : null;
+      if (created <= cutoff.getTime() && (!closedMs || closedMs > cutoff.getTime())) {
+        openAtCutoff += 1;
+      }
+    }
+    return {
+      label: weeksAgo === 0 ? 'Today' : `-${weeksAgo}w`,
+      date: cutoff.toISOString().slice(0, 10),
+      openCount: openAtCutoff,
+    };
+  });
+
+  const mergedDuplicatesSaved = scopedFindings.reduce(
+    (sum, f) => sum + Math.max(0, (f.mergedCount || 1) - 1),
+    0
+  );
+
   const counts = {
     connectedRepos: scopedRepos.length,
     totalFindings: scopedFindings.length,
-    critical: scopedFindings.filter((f) => f.severity === 'critical' && f.status !== 'resolved').length,
-    high: scopedFindings.filter((f) => f.severity === 'high' && f.status !== 'resolved').length,
-    medium: scopedFindings.filter((f) => f.severity === 'medium' && f.status !== 'resolved').length,
-    low: scopedFindings.filter((f) => f.severity === 'low' && f.status !== 'resolved').length,
-    exposedSecrets: scopedFindings.filter((f) => f.findingType === 'secret' && f.status !== 'resolved').length,
-    vulnerableDependencies: scopedFindings.filter((f) => f.findingType === 'vulnerability' && f.status !== 'resolved').length,
-    misconfigurations: scopedFindings.filter((f) => f.findingType === 'misconfiguration' && f.status !== 'resolved').length,
-    resolvedCount: scopedFindings.filter((f) => f.status === 'resolved').length,
-    unresolvedCount: scopedFindings.filter((f) => f.status === 'open' || f.status === 'in_progress').length,
+    critical: openFindings.filter((f) => f.severity === 'critical').length,
+    high: openFindings.filter((f) => f.severity === 'high').length,
+    medium: openFindings.filter((f) => f.severity === 'medium').length,
+    low: openFindings.filter((f) => f.severity === 'low').length,
+    exposedSecrets: openFindings.filter((f) => f.findingType === 'secret').length,
+    vulnerableDependencies: openFindings.filter((f) => f.findingType === 'vulnerability').length,
+    misconfigurations: openFindings.filter((f) => f.findingType === 'misconfiguration').length,
+    resolvedCount: closedFindings.length,
+    unresolvedCount: openFindings.length,
+    unassignedCount: openFindings.filter((f) => !f.assigneeUserId).length,
     acceptedRiskCount: scopedFindings.filter((f) => f.status === 'accepted_risk').length,
-    overdueCount: scopedFindings.filter(
-      (f) => (f.status === 'open' || f.status === 'in_progress') && f.dueDate && f.dueDate < todayStr
-    ).length,
+    overdueCount: openFindings.filter((f) => f.dueDate && f.dueDate < todayStr).length,
+    mergedDuplicatesSaved,
+    meanTimeToFixDays,
     realFindingsCount: allFindings.filter((f) => !f.isDemo).length,
     demoFindingsCount: allFindings.filter((f) => f.isDemo).length,
   };
@@ -704,7 +813,7 @@ export async function getDashboardOverview(orgId: number, scope: 'all' | 'real' 
   const health = calculateSecurityHealth(
     scopedFindings.map((f) => ({
       severity: (f.severity as SeverityLevel) || 'medium',
-      status: (f.status as 'open' | 'in_progress' | 'resolved' | 'accepted_risk') || 'open',
+      status: (f.status as 'open' | 'in_progress' | 'fixed' | 'verified' | 'resolved' | 'accepted_risk') || 'open',
     })),
     scopedRepos.length
   );
@@ -784,9 +893,12 @@ export async function getDashboardOverview(orgId: number, scope: 'all' | 'real' 
 
   return {
     organisation: org,
+    slaPolicy: parseSlaPolicy(org?.settingsJson),
     scope,
     counts,
     health,
+    burndown,
+    topTeamsByOpenRisk,
     recentScans: recentScansRaw,
     riskTrends,
     topPriorityFindings,
@@ -904,6 +1016,10 @@ export async function listFindingsFiltered(
     search?: string;
     severity?: string;
     status?: string;
+    team?: string;
+    ownerId?: string;
+    overdueOnly?: boolean;
+    unassignedOnly?: boolean;
     repositoryId?: number;
     findingType?: string;
     demoFilter?: 'all' | 'real' | 'demo';
@@ -920,7 +1036,35 @@ export async function listFindingsFiltered(
     conditions.push(eq(securityFindings.severity, filters.severity));
   }
   if (filters.status && filters.status !== 'all') {
-    conditions.push(eq(securityFindings.status, filters.status));
+    if (filters.status === 'resolved' || filters.status === 'closed') {
+      conditions.push(inArray(securityFindings.status, ['fixed', 'verified', 'resolved']));
+    } else if (filters.status === 'active') {
+      conditions.push(inArray(securityFindings.status, ['open', 'in_progress']));
+    } else {
+      conditions.push(eq(securityFindings.status, filters.status));
+    }
+  }
+  if (filters.team && filters.team !== 'all') {
+    if (filters.team === 'unassigned') {
+      conditions.push(eq(securityFindings.team, ''));
+    } else {
+      conditions.push(ilike(securityFindings.team, filters.team));
+    }
+  }
+  if (filters.ownerId && filters.ownerId !== 'all') {
+    if (filters.ownerId === 'unassigned') {
+      conditions.push(sql`${securityFindings.assigneeUserId} IS NULL`);
+    } else if (/^\d+$/.test(filters.ownerId)) {
+      conditions.push(eq(securityFindings.assigneeUserId, Number(filters.ownerId)));
+    }
+  }
+  if (filters.unassignedOnly) {
+    conditions.push(sql`${securityFindings.assigneeUserId} IS NULL`);
+  }
+  if (filters.overdueOnly) {
+    const todayStr = new Date().toISOString().slice(0, 10);
+    conditions.push(inArray(securityFindings.status, ['open', 'in_progress']));
+    conditions.push(sql`${securityFindings.dueDate} IS NOT NULL AND ${securityFindings.dueDate} < ${todayStr}`);
   }
   if (filters.repositoryId) {
     conditions.push(eq(securityFindings.repositoryId, filters.repositoryId));
@@ -941,7 +1085,8 @@ export async function listFindingsFiltered(
         ilike(securityFindings.title, term),
         ilike(securityFindings.findingCode, term),
         ilike(securityFindings.packageOrFile, term),
-        ilike(securityFindings.cveId, term)
+        ilike(securityFindings.cveId, term),
+        ilike(securityFindings.team, term)
       )!
     );
   }
@@ -999,7 +1144,7 @@ export async function getFindingFullDetail(orgId: number, findingId: number) {
 
   if (!row) return null;
 
-  const [occurrences, comments, assignments, risks, similar] = await Promise.all([
+  const [occurrences, comments, assignments, risks, similar, activityEvents] = await Promise.all([
     db
       .select()
       .from(findingOccurrences)
@@ -1041,10 +1186,59 @@ export async function getFindingFullDetail(orgId: number, findingId: number) {
           )
           .limit(10)
       : Promise.resolve([]),
+    db
+      .select()
+      .from(auditLogs)
+      .where(
+        and(
+          eq(auditLogs.orgId, orgId),
+          eq(auditLogs.resourceType, 'security_finding'),
+          eq(auditLogs.resourceId, String(findingId))
+        )
+      )
+      .orderBy(desc(auditLogs.createdAt))
+      .limit(40),
   ]);
+
+  const ageDays = Math.max(
+    0,
+    Math.floor((Date.now() - new Date(row.finding.firstDetectedAt).getTime()) / 86_400_000)
+  );
+  const riskEval = evaluateFindingRisk({
+    severity: (row.finding.severity as SeverityLevel) || 'medium',
+    exploitAvailable: row.finding.exploitAvailable,
+    activelyExploited: row.finding.activelyExploited,
+    environment: (row.repo.environment as RepoEnvironment) || 'production',
+    internetExposed: row.repo.internetExposed,
+    hasFix: Boolean(row.finding.fixedVersion),
+    businessCriticality: (row.repo.businessCriticality as BusinessCriticality) || 'high',
+    findingType: (row.finding.findingType as 'vulnerability' | 'secret' | 'misconfiguration') || 'vulnerability',
+    ageDays,
+  });
+
+  const timeline = [
+    ...activityEvents.map((ev) => ({
+      id: `audit-${ev.id}`,
+      kind: 'activity' as const,
+      actorEmail: ev.actorEmail,
+      summary: ev.action.replace('finding.', '').replace(/_/g, ' '),
+      details: ev.detailsJson,
+      createdAt: ev.createdAt,
+    })),
+    ...comments.map((c) => ({
+      id: `comment-${c.id}`,
+      kind: 'comment' as const,
+      actorEmail: c.authorEmail,
+      summary: c.body,
+      details: '',
+      createdAt: c.createdAt,
+    })),
+  ].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 
   return {
     ...row.finding,
+    ageDays,
+    explainableFactors: riskEval.factors,
     repository: row.repo,
     assigneeEmail: row.assigneeEmail,
     assigneeName: row.assigneeName,
@@ -1052,6 +1246,7 @@ export async function getFindingFullDetail(orgId: number, findingId: number) {
     comments,
     assignments,
     acceptedRisks: risks,
+    timeline,
     similarInOrg: similar.filter((s) => s.id !== findingId),
   };
 }
@@ -1071,6 +1266,10 @@ export async function recomputeRepoFindingsPriority(orgId: number, repositoryId:
     .where(and(eq(securityFindings.orgId, orgId), eq(securityFindings.repositoryId, repositoryId)));
 
   for (const f of repoFindings) {
+    const ageDays = Math.max(
+      0,
+      Math.floor((Date.now() - new Date(f.firstDetectedAt).getTime()) / 86_400_000)
+    );
     const risk = evaluateFindingRisk({
       severity: (f.severity as SeverityLevel) || 'medium',
       exploitAvailable: f.exploitAvailable,
@@ -1080,6 +1279,7 @@ export async function recomputeRepoFindingsPriority(orgId: number, repositoryId:
       hasFix: Boolean(f.fixedVersion),
       businessCriticality: (repo.businessCriticality as BusinessCriticality) || 'high',
       findingType: (f.findingType as 'vulnerability' | 'secret' | 'misconfiguration') || 'vulnerability',
+      ageDays,
     });
 
     await db

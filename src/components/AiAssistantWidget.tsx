@@ -134,7 +134,7 @@ export function AiAssistantWidget({ currentRoute, onNavigate }: AiAssistantWidge
         <section
           role="dialog"
           aria-label="Commonly AI Assistant"
-          className="animate-fade-up flex h-[min(540px,80vh)] w-[min(390px,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border-2 border-neutral-950 bg-white shadow-[6px_6px_0_#1D4ED8] dark:border-neutral-600 dark:bg-[#0F172A] dark:shadow-[6px_6px_0_#E11D48]"
+          className="animate-fade-up flex h-[min(540px,80vh)] w-[min(390px,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-xl dark:border-neutral-800 dark:bg-[#111111]"
         >
           {/* Header */}
           <div className="flex items-center justify-between border-b-2 border-neutral-950 bg-white px-4 py-3 dark:border-neutral-800 dark:bg-[#090D16]">

@@ -700,6 +700,21 @@ async function createServer() {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('Permissions-Policy', 'camera=(), microphone=(self), geolocation=()');
+    res.setHeader('X-XSS-Protection', '0');
+    res.setHeader(
+      'Content-Security-Policy',
+      [
+        "default-src 'self'",
+        "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://apis.google.com https://www.gstatic.com https://www.google.com https://www.recaptcha.net",
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+        "font-src 'self' https://fonts.gstatic.com data:",
+        "img-src 'self' data: blob: https:",
+        "connect-src 'self' https: wss:",
+        "frame-src 'self' https://*.firebaseapp.com https://accounts.google.com https://www.google.com https://www.recaptcha.net",
+        "object-src 'none'",
+        "base-uri 'self'",
+      ].join('; ')
+    );
     if (IS_PROD) {
       res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
     }
@@ -709,6 +724,24 @@ async function createServer() {
   // Liveness/readiness endpoint for Cloud Run (exempt from /api rate limiter)
   app.get('/healthz', (_req, res) => {
     res.json({ status: 'ok', service: 'commonly-api' });
+  });
+
+  // Direct attachment download for the Building in Public Day 01 poster (PNG/JPG)
+  app.get('/api/posters/day1', (req, res) => {
+    const format = req.query.format === 'jpg' ? 'jpg' : 'png';
+    const fileName = `commonly-day1-poster.${format}`;
+    const candidates = [
+      path.resolve(__dirname, 'public', fileName),
+      path.resolve(__dirname, 'dist', fileName),
+    ];
+    const target = candidates.find((p) => fs.existsSync(p));
+    if (!target) {
+      res.status(404).json({ error: 'Poster file not found.' });
+      return;
+    }
+    res.setHeader('Content-Type', format === 'png' ? 'image/png' : 'image/jpeg');
+    res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+    res.sendFile(target);
   });
 
   // Strict CORS allowlist for cross-origin frontend requests (e.g. Vercel -> Cloud Run).
@@ -742,8 +775,10 @@ async function createServer() {
     next();
   });
 
-  // Lightweight sliding-window API rate limiter
+  // Lightweight sliding-window API rate limiter (stricter limit on AI routes)
   const rateHits = new Map<string, number[]>();
+  const aiRateHits = new Map<string, number[]>();
+  const AI_ROUTE_PATTERN = /^\/api\/(problem-finder|explain-bill|explain-pdf-fields|company-draft|auto-fill-form|assistant\/chat|security\/assistant)\b/;
   app.use('/api', (req, res, next) => {
     const key = req.ip || 'unknown';
     const now = Date.now();
@@ -755,6 +790,17 @@ async function createServer() {
     recent.push(now);
     rateHits.set(key, recent);
     if (rateHits.size > 5000) rateHits.clear();
+
+    if (AI_ROUTE_PATTERN.test(req.originalUrl)) {
+      const aiRecent = (aiRateHits.get(key) ?? []).filter((t) => now - t < 60_000);
+      if (aiRecent.length >= 25) {
+        res.status(429).json({ error: 'Too many AI requests. Please wait a minute and try again.' });
+        return;
+      }
+      aiRecent.push(now);
+      aiRateHits.set(key, aiRecent);
+      if (aiRateHits.size > 5000) aiRateHits.clear();
+    }
     next();
   });
 

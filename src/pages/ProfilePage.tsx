@@ -159,7 +159,7 @@ export function ProfilePage({ onNavigate, onToast }: ProfilePageProps) {
         <button
           type="button"
           onClick={() => void signOutUser().then(() => onNavigate('/'))}
-          className="cartoon-pop inline-flex min-h-[40px] items-center gap-2 rounded-xl border-2 border-neutral-950 bg-white px-3.5 text-xs font-bold text-neutral-950 dark:border-neutral-700 dark:bg-[#0F172A] dark:text-white"
+          className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-neutral-300 bg-white px-3.5 text-xs font-semibold text-neutral-950 transition-colors hover:bg-neutral-50 active:scale-[0.985] dark:border-neutral-700 dark:bg-neutral-950 dark:text-white dark:hover:bg-neutral-900"
         >
           <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
           <span>Sign out</span>
@@ -169,7 +169,7 @@ export function ProfilePage({ onNavigate, onToast }: ProfilePageProps) {
       <div className="grid gap-6 lg:grid-cols-12">
         {/* Profile summary card */}
         <aside className="lg:col-span-5 space-y-4">
-          <div className="rounded-2xl border-2 border-neutral-950 bg-white p-6 shadow-[5px_5px_0_#0A0A0A] dark:border-neutral-700 dark:bg-[#0F172A] dark:shadow-[5px_5px_0_#2563EB]">
+          <div className="rounded-2xl border border-neutral-200 bg-white p-6 shadow-sm dark:border-neutral-800 dark:bg-[#111111]">
             <div className="flex items-center gap-4">
               <UserAvatar
                 displayName={displayName || user?.displayName}
@@ -264,7 +264,7 @@ export function ProfilePage({ onNavigate, onToast }: ProfilePageProps) {
               <button
                 type="button"
                 onClick={() => onNavigate(activeOrg ? '/security' : '/onboarding')}
-                className="cartoon-pop inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border-2 border-neutral-950 bg-neutral-950 px-3.5 text-xs font-bold text-white hover:bg-[#E11D48] hover:border-[#E11D48] dark:border-white dark:bg-white dark:text-neutral-950 dark:hover:bg-[#E11D48] dark:hover:border-[#E11D48] dark:hover:text-white"
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-neutral-950 px-3.5 text-xs font-semibold text-white transition-colors hover:bg-neutral-800 active:scale-[0.985] dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200"
               >
                 <span>{activeOrg ? 'Open Dashboard' : 'Set Up Workspace'}</span>
                 <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -272,7 +272,7 @@ export function ProfilePage({ onNavigate, onToast }: ProfilePageProps) {
               <button
                 type="button"
                 onClick={() => onNavigate('/workspace')}
-                className="cartoon-pop inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-neutral-300 bg-white px-3.5 text-xs font-bold text-neutral-950 dark:border-neutral-700 dark:bg-neutral-900 dark:text-white"
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-neutral-300 bg-white px-3.5 text-xs font-semibold text-neutral-950 transition-colors hover:bg-neutral-50 active:scale-[0.985] dark:border-neutral-700 dark:bg-neutral-900 dark:text-white dark:hover:bg-neutral-800"
               >
                 <span>Business Tools</span>
               </button>
@@ -440,7 +440,7 @@ export function ProfilePage({ onNavigate, onToast }: ProfilePageProps) {
           <button
             type="submit"
             disabled={saving || usernameState.checking || !usernameState.available}
-            className="cartoon-pop inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border-2 border-neutral-950 bg-[#E11D48] px-5 text-sm font-bold text-white disabled:opacity-50 dark:border-white"
+            className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-neutral-950 px-5 text-sm font-semibold text-white transition-colors hover:bg-neutral-800 active:scale-[0.985] disabled:opacity-50 dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200"
           >
             {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
             <span>Save Changes</span>

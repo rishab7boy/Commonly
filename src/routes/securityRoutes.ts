@@ -17,11 +17,15 @@ import {
   users,
 } from '../db/schema.ts';
 import {
+  normalizeWorkspaceRole,
   requireAuth,
   requireOrgAdmin,
   requireOrgMembership,
+  requireSecurityLeadOrAdmin,
+  requireWriteAccess,
   type AuthRequest,
 } from '../middleware/auth.ts';
+import { registerEnterpriseRoutes } from './enterpriseRoutes.ts';
 import {
   AiUnavailableError,
   askSecurityAssistant,
@@ -417,7 +421,7 @@ export function createSecurityApiRouter(): Router {
   });
 
   // Mark notifications read
-  router.post('/notifications/read-all', requireAuth, requireOrgMembership, async (req: AuthRequest, res) => {
+  router.post('/notifications/read-all', requireAuth, requireOrgMembership, requireWriteAccess, async (req: AuthRequest, res) => {
     await db
       .update(notifications)
       .set({ read: true })
@@ -471,7 +475,7 @@ export function createSecurityApiRouter(): Router {
   });
 
   // Update repository business/exposure metadata & recalculate priority scores
-  router.patch('/repositories/:id', requireAuth, requireOrgMembership, async (req: AuthRequest, res) => {
+  router.patch('/repositories/:id', requireAuth, requireOrgMembership, requireSecurityLeadOrAdmin, async (req: AuthRequest, res) => {
     const repoId = parseIntId(req.params.id);
     if (!repoId) {
       res.status(400).json({ error: 'Invalid repository ID.' });
@@ -518,7 +522,7 @@ export function createSecurityApiRouter(): Router {
   });
 
   // Connect a public GitHub repository URL or custom repo record cleanly (without pretending GitHub OAuth)
-  router.post('/repositories/connect-public', requireAuth, requireOrgMembership, async (req: AuthRequest, res) => {
+  router.post('/repositories/connect-public', requireAuth, requireOrgMembership, requireSecurityLeadOrAdmin, async (req: AuthRequest, res) => {
     const fullName = sanitizePlainText(req.body?.fullName, 160).replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$/i, '');
     if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(fullName)) {
       res.status(400).json({ error: 'Please provide a valid owner/repository name (e.g. vercel/next.js).' });
@@ -609,7 +613,7 @@ export function createSecurityApiRouter(): Router {
   });
 
   // Trigger manual scan (Real Trivy+OSV OR Uploaded Trivy/OSV JSON OR Explicit Demonstration Scan)
-  router.post('/repositories/:id/scan', requireAuth, requireOrgMembership, async (req: AuthRequest, res) => {
+  router.post('/repositories/:id/scan', requireAuth, requireOrgMembership, requireWriteAccess, async (req: AuthRequest, res) => {
     const repoId = parseIntId(req.params.id);
     if (!repoId) {
       res.status(400).json({ error: 'Invalid repository ID.' });
@@ -717,7 +721,7 @@ export function createSecurityApiRouter(): Router {
     res.json({ ok: true });
   });
 
-  router.post('/integrations/demo/seed', requireAuth, requireOrgMembership, async (req: AuthRequest, res) => {
+  router.post('/integrations/demo/seed', requireAuth, requireOrgMembership, requireSecurityLeadOrAdmin, async (req: AuthRequest, res) => {
     const result = await setupDemoWorkspace(
       req.orgContext!.orgId,
       req.authContext!.userId,
@@ -757,6 +761,10 @@ export function createSecurityApiRouter(): Router {
       search: typeof req.query.search === 'string' ? req.query.search : undefined,
       severity: typeof req.query.severity === 'string' ? req.query.severity : undefined,
       status: typeof req.query.status === 'string' ? req.query.status : undefined,
+      team: typeof req.query.team === 'string' ? req.query.team : undefined,
+      ownerId: typeof req.query.ownerId === 'string' ? req.query.ownerId : undefined,
+      overdueOnly: req.query.overdue === 'true',
+      unassignedOnly: req.query.unassigned === 'true',
       repositoryId: parseIntId(req.query.repositoryId) ?? undefined,
       findingType: typeof req.query.type === 'string' ? req.query.type : undefined,
       demoFilter,
@@ -784,8 +792,8 @@ export function createSecurityApiRouter(): Router {
     res.json({ finding: detail });
   });
 
-  // Assign finding + set due date
-  router.patch('/findings/:id/assign', requireAuth, requireOrgMembership, async (req: AuthRequest, res) => {
+  // Assign finding owner + team + set due date
+  router.patch('/findings/:id/assign', requireAuth, requireOrgMembership, requireSecurityLeadOrAdmin, async (req: AuthRequest, res) => {
     const findingId = parseIntId(req.params.id);
     if (!findingId) {
       res.status(400).json({ error: 'Invalid finding ID.' });
@@ -793,7 +801,8 @@ export function createSecurityApiRouter(): Router {
     }
 
     const assigneeUserId = req.body?.assigneeUserId ? parseIntId(req.body.assigneeUserId) : null;
-    const dueDate = req.body?.dueDate ? sanitizePlainText(req.body.dueDate, 20) : null;
+    const team = req.body?.team !== undefined ? sanitizePlainText(req.body.team, 60) : undefined;
+    const dueDate = req.body?.dueDate !== undefined ? (sanitizePlainText(req.body.dueDate, 20) || null) : undefined;
     const note = sanitizePlainText(req.body?.note, 400);
 
     if (assigneeUserId) {
@@ -819,6 +828,7 @@ export function createSecurityApiRouter(): Router {
       .update(securityFindings)
       .set({
         assigneeUserId,
+        ...(team !== undefined ? { team } : {}),
         ...(dueDate !== undefined ? { dueDate } : {}),
         updatedAt: new Date(),
       })
@@ -836,7 +846,7 @@ export function createSecurityApiRouter(): Router {
         findingId,
         assigneeUserId,
         assignedByUserId: req.authContext!.userId,
-        dueDate,
+        dueDate: dueDate ?? updated.dueDate,
         note,
       });
     }
@@ -848,14 +858,14 @@ export function createSecurityApiRouter(): Router {
       action: 'finding.assigned',
       resourceType: 'security_finding',
       resourceId: findingId,
-      details: { assigneeUserId, dueDate },
+      details: { assigneeUserId, team: updated.team, dueDate: updated.dueDate },
     });
 
     res.json({ finding: updated });
   });
 
-  // Update finding status
-  router.patch('/findings/:id/status', requireAuth, requireOrgMembership, async (req: AuthRequest, res) => {
+  // Update finding status (Open -> In progress -> Fixed -> Verified; Accepted risk uses /accept-risk)
+  router.patch('/findings/:id/status', requireAuth, requireOrgMembership, requireWriteAccess, async (req: AuthRequest, res) => {
     const findingId = parseIntId(req.params.id);
     if (!findingId) {
       res.status(400).json({ error: 'Invalid finding ID.' });
@@ -863,17 +873,35 @@ export function createSecurityApiRouter(): Router {
     }
 
     const status = String(req.body?.status || '');
-    if (!['open', 'in_progress', 'resolved', 'accepted_risk'].includes(status)) {
+    if (status === 'accepted_risk') {
+      res.status(400).json({
+        error: 'Accepted risk requires documented reason, approver, and expiry date. Use the Accept Risk workflow.',
+      });
+      return;
+    }
+    if (!['open', 'in_progress', 'fixed', 'verified', 'resolved'].includes(status)) {
       res.status(400).json({ error: 'Invalid status value.' });
       return;
     }
+    if (status === 'verified' && !['admin', 'security_lead'].includes(req.orgContext!.role)) {
+      res.status(403).json({
+        error: 'Only a Security Lead or Admin can mark a risk as Verified.',
+      });
+      return;
+    }
+
+    const now = new Date();
+    const normalizedStatus = status === 'resolved' ? 'fixed' : status;
+    const isClosed = normalizedStatus === 'fixed' || normalizedStatus === 'verified';
 
     const [updated] = await db
       .update(securityFindings)
       .set({
-        status,
-        resolvedAt: status === 'resolved' ? new Date() : null,
-        updatedAt: new Date(),
+        status: normalizedStatus,
+        fixedAt: normalizedStatus === 'fixed' || normalizedStatus === 'verified' ? now : null,
+        verifiedAt: normalizedStatus === 'verified' ? now : null,
+        resolvedAt: isClosed ? now : null,
+        updatedAt: now,
       })
       .where(and(eq(securityFindings.id, findingId), eq(securityFindings.orgId, req.orgContext!.orgId)))
       .returning();
@@ -890,14 +918,14 @@ export function createSecurityApiRouter(): Router {
       action: 'finding.status_changed',
       resourceType: 'security_finding',
       resourceId: findingId,
-      details: { status },
+      details: { status: normalizedStatus },
     });
 
     res.json({ finding: updated });
   });
 
-  // Accept risk with documented reason and approval
-  router.post('/findings/:id/accept-risk', requireAuth, requireOrgMembership, requireOrgAdmin, async (req: AuthRequest, res) => {
+  // Accept risk with documented reason, approver, and mandatory expiry date
+  router.post('/findings/:id/accept-risk', requireAuth, requireOrgMembership, requireSecurityLeadOrAdmin, async (req: AuthRequest, res) => {
     const findingId = parseIntId(req.params.id);
     if (!findingId) {
       res.status(400).json({ error: 'Invalid finding ID.' });
@@ -905,9 +933,13 @@ export function createSecurityApiRouter(): Router {
     }
 
     const reason = sanitizePlainText(req.body?.reason, 800);
-    const expiresAt = sanitizePlainText(req.body?.expiresAt, 20) || null;
+    const expiresAt = sanitizePlainText(req.body?.expiresAt, 20);
     if (!reason || reason.length < 10) {
       res.status(400).json({ error: 'Please document a business justification (at least 10 characters).' });
+      return;
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(expiresAt)) {
+      res.status(400).json({ error: 'An expiry date (YYYY-MM-DD) is required to accept a risk.' });
       return;
     }
 
@@ -947,14 +979,14 @@ export function createSecurityApiRouter(): Router {
       action: 'finding.risk_accepted',
       resourceType: 'security_finding',
       resourceId: findingId,
-      details: { reason: redactSecrets(reason, 180), expiresAt },
+      details: { reason: redactSecrets(reason, 180), expiresAt, approver: req.authContext!.email },
     });
 
     res.status(201).json({ acceptedRisk: record, finding: updated });
   });
 
   // Add comment to finding
-  router.post('/findings/:id/comments', requireAuth, requireOrgMembership, async (req: AuthRequest, res) => {
+  router.post('/findings/:id/comments', requireAuth, requireOrgMembership, requireWriteAccess, async (req: AuthRequest, res) => {
     const findingId = parseIntId(req.params.id);
     if (!findingId) {
       res.status(400).json({ error: 'Invalid finding ID.' });
@@ -1103,7 +1135,7 @@ export function createSecurityApiRouter(): Router {
     res.json({ reports: rows });
   });
 
-  router.post('/reports', requireAuth, requireOrgMembership, async (req: AuthRequest, res) => {
+  router.post('/reports', requireAuth, requireOrgMembership, requireWriteAccess, async (req: AuthRequest, res) => {
     const title = sanitizePlainText(req.body?.title, 160) || 'Security Posture Report';
     const reportType = ['executive', 'compliance', 'technical'].includes(String(req.body?.reportType))
       ? (String(req.body.reportType) as 'executive' | 'compliance' | 'technical')
@@ -1140,12 +1172,14 @@ export function createSecurityApiRouter(): Router {
       .where(eq(organisationMemberships.orgId, req.orgContext!.orgId))
       .orderBy(organisationMemberships.id);
 
-    res.json({ members: rows });
+    res.json({
+      members: rows.map((m) => ({ ...m, role: normalizeWorkspaceRole(m.role) })),
+    });
   });
 
   router.post('/team/invite', requireAuth, requireOrgMembership, requireOrgAdmin, async (req: AuthRequest, res) => {
     const email = sanitizePlainText(req.body?.email, 160).toLowerCase();
-    const role = req.body?.role === 'admin' ? 'admin' : 'developer';
+    const role = normalizeWorkspaceRole(req.body?.role);
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       res.status(400).json({ error: 'Please provide a valid work email address.' });
       return;
@@ -1196,7 +1230,7 @@ export function createSecurityApiRouter(): Router {
       return;
     }
 
-    const role = req.body?.role === 'admin' ? 'admin' : 'developer';
+    const role = normalizeWorkspaceRole(req.body?.role);
     const [updated] = await db
       .update(organisationMemberships)
       .set({ role, updatedAt: new Date() })
@@ -1226,15 +1260,22 @@ export function createSecurityApiRouter(): Router {
     res.json({ member: updated });
   });
 
-  // Audit logs
+  // Audit logs (immutable append-only with optional action/actor filters)
   router.get('/audit-logs', requireAuth, requireOrgMembership, async (req: AuthRequest, res) => {
-    const logs = await db
+    const actionFilter = typeof req.query.action === 'string' ? req.query.action.trim().toLowerCase() : '';
+    const actorFilter = typeof req.query.actor === 'string' ? req.query.actor.trim().toLowerCase() : '';
+    const rawLogs = await db
       .select()
       .from(auditLogs)
       .where(eq(auditLogs.orgId, req.orgContext!.orgId))
       .orderBy(desc(auditLogs.createdAt))
-      .limit(100);
-    res.json({ logs });
+      .limit(250);
+    const filtered = rawLogs.filter((l) => {
+      if (actionFilter && !l.action.toLowerCase().includes(actionFilter)) return false;
+      if (actorFilter && !l.actorEmail.toLowerCase().includes(actorFilter)) return false;
+      return true;
+    });
+    res.json({ logs: filtered });
   });
 
   // Organisation settings
@@ -1276,6 +1317,8 @@ export function createSecurityApiRouter(): Router {
 
     res.json({ organisation: updated });
   });
+
+  registerEnterpriseRoutes(router);
 
   return router;
 }

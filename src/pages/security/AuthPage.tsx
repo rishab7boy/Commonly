@@ -376,40 +376,113 @@ export function AuthPage({ onNavigate, onToast }: AuthPageProps) {
   const activeErrorMessage = localError?.message || authError;
 
   const inputClass =
-    'mt-1 w-full rounded-xl border border-neutral-300 bg-white px-3.5 py-2.5 text-sm text-neutral-950 focus:border-[#1D4ED8] focus:bg-white focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-white dark:focus:border-[#60A5FA] dark:focus:bg-neutral-950';
+    'mt-1.5 w-full rounded-xl border border-neutral-300 bg-white px-3.5 py-2.5 text-sm text-neutral-950 transition-colors placeholder:text-neutral-400 focus:border-neutral-950 focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-white dark:placeholder:text-neutral-500 dark:focus:border-neutral-300';
+
+  const primaryBtnClass =
+    'flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-neutral-950 px-4 text-sm font-semibold text-white transition-colors hover:bg-neutral-800 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60 dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200';
+
+  const ssoBtnClass =
+    'flex min-h-[42px] items-center justify-center gap-2 rounded-xl border border-neutral-200 bg-white px-3 text-xs font-semibold text-neutral-900 transition-colors hover:border-neutral-300 hover:bg-neutral-50 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60 dark:border-neutral-800 dark:bg-neutral-950 dark:text-neutral-100 dark:hover:border-neutral-700 dark:hover:bg-neutral-900';
+
+  const headingTitle =
+    mode === 'reset'
+      ? 'Reset your password'
+      : mode === 'signup'
+        ? 'Create your account'
+        : 'Sign in to Commonly';
+
+  const headingSubtitle =
+    mode === 'reset'
+      ? 'Enter your email and we will send a reset link.'
+      : mode === 'signup'
+        ? 'Start your workspace and choose a unique @username next.'
+        : 'Access your risks, playbooks, documents, and team workspace.';
 
   return (
-    <div className="web-hero-bg min-h-screen flex flex-col justify-center px-4 py-10">
-      <div className="mx-auto w-full max-w-md space-y-5">
-        <button
-          type="button"
-          onClick={() => onNavigate('/')}
-          className="inline-flex items-center gap-2 text-xs font-bold text-neutral-600 transition-colors hover:text-[#E11D48] dark:text-neutral-400 dark:hover:text-[#FB7185]"
-        >
-          <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>Back to Commonly home</span>
-        </button>
+    <div className="min-h-screen flex flex-col justify-center bg-[#F7F7F5] px-4 py-10 dark:bg-[#0A0A0A]">
+      <div className="mx-auto w-full max-w-[440px] space-y-5">
+        <div className="flex items-center justify-between">
+          <button
+            type="button"
+            onClick={() => onNavigate('/')}
+            className="inline-flex items-center gap-2 text-xs font-medium text-neutral-600 transition-colors hover:text-neutral-950 dark:text-neutral-400 dark:hover:text-white"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Back to Commonly</span>
+          </button>
+          <span className="text-[11px] font-medium tracking-wide text-neutral-500 dark:text-neutral-400">
+            Secure Workspace
+          </span>
+        </div>
 
-        <div className="rounded-2xl border-2 border-neutral-950 bg-white p-6 shadow-[5px_5px_0_#0A0A0A] sm:p-8 dark:border-neutral-700 dark:bg-[#0F172A] dark:shadow-[5px_5px_0_#2563EB]">
-          <div className="flex items-center gap-3">
-            <BrandMark size={34} />
-            <div>
-              <h1 className="text-xl font-extrabold tracking-tight text-neutral-950 dark:text-white">
+        <div className="rounded-2xl border border-neutral-200 bg-white p-6 shadow-sm sm:p-8 dark:border-neutral-800 dark:bg-[#111111]">
+          {/* Header */}
+          <div className="space-y-4">
+            <div className="flex items-center gap-2.5">
+              <BrandMark size={28} />
+              <span className="text-sm font-bold tracking-[0.14em] text-neutral-950 dark:text-white">
                 COMMONLY
+              </span>
+            </div>
+            <div>
+              <h1 className="text-2xl font-semibold tracking-tight text-neutral-950 dark:text-white">
+                {headingTitle}
               </h1>
-              <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                Sign in or create your account with a unique @username.
+              <p className="mt-1 text-xs leading-relaxed text-neutral-600 dark:text-neutral-400">
+                {headingSubtitle}
               </p>
             </div>
           </div>
 
-          {/* One-click social & SSO providers */}
-          <div className="mt-5 grid grid-cols-2 gap-2.5">
+          {/* Primary Sign In / Create Account segmented toggle */}
+          {methodTab === 'password' && mode !== 'reset' && (
+            <div
+              role="tablist"
+              aria-label="Account mode"
+              className="mt-5 grid grid-cols-2 rounded-xl bg-neutral-100 p-1 dark:bg-neutral-900"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === 'signin'}
+                onClick={() => {
+                  setMode('signin');
+                  clearFeedback();
+                }}
+                className={`min-h-[36px] rounded-lg text-xs font-semibold transition-colors ${
+                  mode === 'signin'
+                    ? 'bg-white text-neutral-950 shadow-xs dark:bg-neutral-800 dark:text-white'
+                    : 'text-neutral-600 hover:text-neutral-950 dark:text-neutral-400 dark:hover:text-white'
+                }`}
+              >
+                Sign in
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === 'signup'}
+                onClick={() => {
+                  setMode('signup');
+                  clearFeedback();
+                }}
+                className={`min-h-[36px] rounded-lg text-xs font-semibold transition-colors ${
+                  mode === 'signup'
+                    ? 'bg-white text-neutral-950 shadow-xs dark:bg-neutral-800 dark:text-white'
+                    : 'text-neutral-600 hover:text-neutral-950 dark:text-neutral-400 dark:hover:text-white'
+                }`}
+              >
+                Create account
+              </button>
+            </div>
+          )}
+
+          {/* One-click SSO providers */}
+          <div className="mt-5 grid grid-cols-2 gap-2">
             <button
               type="button"
               disabled={submitting}
               onClick={() => void handleProvider('google', 'Google', signInGoogle)}
-              className="cartoon-pop flex min-h-[42px] items-center justify-center gap-2 rounded-xl border-2 border-neutral-950 bg-white px-3 text-xs font-bold text-neutral-950 disabled:opacity-60 dark:border-neutral-600 dark:bg-neutral-900 dark:text-white"
+              className={ssoBtnClass}
             >
               {activeProvider === 'google' ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -423,7 +496,7 @@ export function AuthPage({ onNavigate, onToast }: AuthPageProps) {
               type="button"
               disabled={submitting}
               onClick={() => void handleProvider('github', 'GitHub', signInGithub)}
-              className="cartoon-pop flex min-h-[42px] items-center justify-center gap-2 rounded-xl border-2 border-neutral-950 bg-white px-3 text-xs font-bold text-neutral-950 disabled:opacity-60 dark:border-neutral-600 dark:bg-neutral-900 dark:text-white"
+              className={ssoBtnClass}
             >
               {activeProvider === 'github' ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -437,7 +510,7 @@ export function AuthPage({ onNavigate, onToast }: AuthPageProps) {
               type="button"
               disabled={submitting}
               onClick={() => void handleProvider('microsoft', 'Microsoft', signInMicrosoft)}
-              className="cartoon-pop flex min-h-[42px] items-center justify-center gap-2 rounded-xl border border-neutral-300 bg-white px-3 text-xs font-bold text-neutral-950 disabled:opacity-60 dark:border-neutral-700 dark:bg-neutral-900 dark:text-white"
+              className={ssoBtnClass}
             >
               {activeProvider === 'microsoft' ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -451,7 +524,7 @@ export function AuthPage({ onNavigate, onToast }: AuthPageProps) {
               type="button"
               disabled={submitting}
               onClick={() => void handleProvider('apple', 'Apple', signInApple)}
-              className="cartoon-pop flex min-h-[42px] items-center justify-center gap-2 rounded-xl border border-neutral-300 bg-white px-3 text-xs font-bold text-neutral-950 disabled:opacity-60 dark:border-neutral-700 dark:bg-neutral-900 dark:text-white"
+              className={ssoBtnClass}
             >
               {activeProvider === 'apple' ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -462,18 +535,18 @@ export function AuthPage({ onNavigate, onToast }: AuthPageProps) {
             </button>
           </div>
 
-          <div className="my-5 flex items-center gap-3 text-[11px] font-semibold uppercase tracking-wider text-neutral-400">
+          <div className="my-5 flex items-center gap-3 text-[11px] font-medium text-neutral-400 dark:text-neutral-500">
             <div className="h-px flex-1 bg-neutral-200 dark:bg-neutral-800" />
-            <span>or choose a method</span>
+            <span>or continue with</span>
             <div className="h-px flex-1 bg-neutral-200 dark:bg-neutral-800" />
           </div>
 
           {/* Sign-in method tabs */}
-          <div className="grid grid-cols-3 rounded-xl border border-neutral-300 bg-neutral-100 p-1 dark:border-neutral-700 dark:bg-neutral-900">
+          <div className="grid grid-cols-3 rounded-xl border border-neutral-200 bg-neutral-50 p-1 dark:border-neutral-800 dark:bg-neutral-900">
             {(
               [
-                { id: 'password', label: 'Password', icon: Mail },
-                { id: 'magic', label: 'Magic Link', icon: Sparkles },
+                { id: 'password', label: 'Email', icon: Mail },
+                { id: 'magic', label: 'Magic link', icon: Sparkles },
                 { id: 'phone', label: 'Phone SMS', icon: Smartphone },
               ] as const
             ).map((tab) => {
@@ -490,9 +563,9 @@ export function AuthPage({ onNavigate, onToast }: AuthPageProps) {
                     setMethodTab(tab.id);
                     clearFeedback();
                   }}
-                  className={`inline-flex items-center justify-center gap-1.5 rounded-lg py-2 text-[11px] font-bold transition-colors ${
+                  className={`inline-flex min-h-[34px] items-center justify-center gap-1.5 rounded-lg text-[11px] font-semibold transition-colors ${
                     active
-                      ? 'bg-neutral-950 text-white dark:bg-[#E11D48] dark:text-white'
+                      ? 'bg-neutral-950 text-white dark:bg-white dark:text-neutral-950'
                       : 'text-neutral-600 hover:text-neutral-950 dark:text-neutral-400 dark:hover:text-white'
                   }`}
                 >
@@ -505,59 +578,38 @@ export function AuthPage({ onNavigate, onToast }: AuthPageProps) {
 
           {/* METHOD 1: Email & Password */}
           {methodTab === 'password' && (
-            <div className="mt-4">
-              {mode !== 'reset' ? (
-                <div className="mb-3 flex items-center justify-between text-xs">
-                  <span className="font-semibold text-neutral-600 dark:text-neutral-400">
-                    {mode === 'signup' ? 'New to Commonly?' : 'Sign in with email'}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMode(mode === 'signup' ? 'signin' : 'signup');
-                      clearFeedback();
-                    }}
-                    className="font-bold text-[#E11D48] hover:underline dark:text-[#FB7185]"
-                  >
-                    {mode === 'signup' ? 'Sign in instead' : 'Create account'}
-                  </button>
-                </div>
-              ) : (
-                <div className="mb-3 space-y-1">
-                  <h2 className="text-sm font-bold text-neutral-950 dark:text-white">
-                    Reset your password
-                  </h2>
-                  <p className="text-xs text-neutral-600 dark:text-neutral-400">
-                    Enter your email and we will send a password reset link.
-                  </p>
-                </div>
-              )}
-
-              <form onSubmit={handlePasswordSubmit} className="space-y-3.5">
+            <div className="mt-5">
+              <form onSubmit={handlePasswordSubmit} className="space-y-4">
                 {mode === 'signup' && (
                   <div>
-                    <label className="block text-xs font-bold text-neutral-700 dark:text-neutral-300">
+                    <label
+                      htmlFor="auth-fullname"
+                      className="block text-xs font-medium text-neutral-700 dark:text-neutral-300"
+                    >
                       Full name
                     </label>
                     <input
+                      id="auth-fullname"
                       type="text"
                       required
+                      autoComplete="name"
                       value={displayName}
                       onChange={(e) => setDisplayName(e.target.value)}
                       placeholder="Alex Rivera"
                       className={inputClass}
                     />
-                    <p className="mt-1 text-[11px] text-neutral-500 dark:text-neutral-400">
-                      Right after creating your account, you’ll pick your unique @username profile.
-                    </p>
                   </div>
                 )}
 
                 <div>
-                  <label className="block text-xs font-bold text-neutral-700 dark:text-neutral-300">
-                    Email address
+                  <label
+                    htmlFor="auth-email"
+                    className="block text-xs font-medium text-neutral-700 dark:text-neutral-300"
+                  >
+                    Work email
                   </label>
                   <input
+                    id="auth-email"
                     type="email"
                     required
                     autoComplete="email"
@@ -571,7 +623,10 @@ export function AuthPage({ onNavigate, onToast }: AuthPageProps) {
                 {mode !== 'reset' && (
                   <div>
                     <div className="flex items-center justify-between">
-                      <label className="block text-xs font-bold text-neutral-700 dark:text-neutral-300">
+                      <label
+                        htmlFor="auth-password"
+                        className="block text-xs font-medium text-neutral-700 dark:text-neutral-300"
+                      >
                         Password
                       </label>
                       {mode === 'signin' && (
@@ -581,28 +636,29 @@ export function AuthPage({ onNavigate, onToast }: AuthPageProps) {
                             setMode('reset');
                             clearFeedback();
                           }}
-                          className="text-xs font-semibold text-[#1D4ED8] hover:underline dark:text-[#60A5FA]"
+                          className="text-xs font-medium text-neutral-600 underline-offset-2 hover:text-neutral-950 hover:underline dark:text-neutral-400 dark:hover:text-white"
                         >
                           Forgot password?
                         </button>
                       )}
                     </div>
-                    <div className="relative mt-1">
+                    <div className="relative mt-1.5">
                       <input
+                        id="auth-password"
                         type={showPassword ? 'text' : 'password'}
                         required
                         minLength={6}
                         autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
-                        placeholder="At least 6 characters"
-                        className="w-full rounded-xl border border-neutral-300 bg-white py-2.5 pr-10 pl-3.5 text-sm text-neutral-950 focus:border-[#1D4ED8] focus:bg-white focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-white dark:focus:border-[#60A5FA] dark:focus:bg-neutral-950"
+                        placeholder={mode === 'signup' ? 'Create a password (min. 6 characters)' : 'Enter your password'}
+                        className="w-full rounded-xl border border-neutral-300 bg-white py-2.5 pr-10 pl-3.5 text-sm text-neutral-950 transition-colors placeholder:text-neutral-400 focus:border-neutral-950 focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-white dark:placeholder:text-neutral-500 dark:focus:border-neutral-300"
                       />
                       <button
                         type="button"
                         onClick={() => setShowPassword((prev) => !prev)}
                         aria-label={showPassword ? 'Hide password' : 'Show password'}
-                        className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded p-1 text-neutral-500 hover:text-neutral-950 dark:hover:text-white"
+                        className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded-md p-1 text-neutral-500 transition-colors hover:text-neutral-950 dark:hover:text-white"
                       >
                         {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                       </button>
@@ -613,24 +669,20 @@ export function AuthPage({ onNavigate, onToast }: AuthPageProps) {
                 {resetSent && (
                   <p
                     role="status"
-                    className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-xs font-medium text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200"
+                    className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-200"
                   >
                     Reset link sent. Check your inbox (and spam folder), then return to sign in.
                   </p>
                 )}
 
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="cartoon-pop flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border-2 border-neutral-950 bg-neutral-950 px-4 text-sm font-bold text-white hover:bg-[#E11D48] hover:border-[#E11D48] disabled:opacity-60 dark:border-white dark:bg-white dark:text-neutral-950 dark:hover:bg-[#E11D48] dark:hover:border-[#E11D48] dark:hover:text-white"
-                >
+                <button type="submit" disabled={submitting} className={primaryBtnClass}>
                   {activeProvider === 'password' && <Loader2 className="h-4 w-4 animate-spin" />}
                   <span>
                     {mode === 'reset'
-                      ? 'Send Reset Link'
+                      ? 'Send reset link'
                       : mode === 'signup'
-                        ? 'Create Account & Pick Username'
-                        : 'Sign In'}
+                        ? 'Create account'
+                        : 'Sign in'}
                   </span>
                 </button>
 
@@ -641,9 +693,9 @@ export function AuthPage({ onNavigate, onToast }: AuthPageProps) {
                       setMode('signin');
                       clearFeedback();
                     }}
-                    className="w-full text-center text-xs font-semibold text-neutral-600 hover:text-neutral-950 dark:text-neutral-400 dark:hover:text-white"
+                    className="w-full text-center text-xs font-medium text-neutral-600 transition-colors hover:text-neutral-950 dark:text-neutral-400 dark:hover:text-white"
                   >
-                    Back to Sign In
+                    Back to sign in
                   </button>
                 )}
               </form>
@@ -652,18 +704,22 @@ export function AuthPage({ onNavigate, onToast }: AuthPageProps) {
 
           {/* METHOD 2: Passwordless Email Magic Link */}
           {methodTab === 'magic' && (
-            <form onSubmit={handleMagicLinkSubmit} className="mt-4 space-y-3.5">
-              <p className="text-xs text-neutral-600 dark:text-neutral-400">
+            <form onSubmit={handleMagicLinkSubmit} className="mt-5 space-y-4">
+              <p className="text-xs leading-relaxed text-neutral-600 dark:text-neutral-400">
                 {awaitingMagicEmailConfirm
-                  ? 'Confirm the email address that received this sign-in link to finish signing in.'
-                  : 'No password needed. We email you a secure one-click link to sign in or create your Commonly account.'}
+                  ? 'Confirm the email address that received this link to finish signing in.'
+                  : 'We will email you a one-click link to sign in or create your account without a password.'}
               </p>
 
               <div>
-                <label className="block text-xs font-bold text-neutral-700 dark:text-neutral-300">
-                  Email address
+                <label
+                  htmlFor="auth-magic-email"
+                  className="block text-xs font-medium text-neutral-700 dark:text-neutral-300"
+                >
+                  Work email
                 </label>
                 <input
+                  id="auth-magic-email"
                   type="email"
                   required
                   autoComplete="email"
@@ -677,41 +733,40 @@ export function AuthPage({ onNavigate, onToast }: AuthPageProps) {
               {magicSent && (
                 <p
                   role="status"
-                  className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-xs font-medium text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200"
+                  className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-200"
                 >
-                  Magic link sent to {magicEmail}. Open the email in this browser to sign in automatically.
+                  Magic link sent to {magicEmail}. Open the email in this browser to sign in.
                 </p>
               )}
 
-              <button
-                type="submit"
-                disabled={submitting}
-                className="cartoon-pop flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border-2 border-neutral-950 bg-neutral-950 px-4 text-sm font-bold text-white hover:bg-[#1D4ED8] hover:border-[#1D4ED8] disabled:opacity-60 dark:border-white dark:bg-white dark:text-neutral-950 dark:hover:bg-[#1D4ED8] dark:hover:border-[#1D4ED8] dark:hover:text-white"
-              >
+              <button type="submit" disabled={submitting} className={primaryBtnClass}>
                 {activeProvider === 'magic' && <Loader2 className="h-4 w-4 animate-spin" />}
-                <span>{awaitingMagicEmailConfirm ? 'Finish Sign-In' : 'Send Magic Link'}</span>
+                <span>{awaitingMagicEmailConfirm ? 'Finish sign-in' : 'Send magic link'}</span>
               </button>
             </form>
           )}
 
           {/* METHOD 3: Phone Number SMS OTP */}
           {methodTab === 'phone' && (
-            <div className="mt-4 space-y-3.5">
+            <div className="mt-5 space-y-4">
               {!confirmationResult ? (
-                <form onSubmit={handleSendPhoneCode} className="space-y-3.5">
-                  <p className="text-xs text-neutral-600 dark:text-neutral-400">
+                <form onSubmit={handleSendPhoneCode} className="space-y-4">
+                  <p className="text-xs leading-relaxed text-neutral-600 dark:text-neutral-400">
                     Sign in with a 6-digit SMS verification code sent to your mobile number.
                   </p>
                   <div>
-                    <label className="block text-xs font-bold text-neutral-700 dark:text-neutral-300">
+                    <label
+                      htmlFor="auth-phone-local"
+                      className="block text-xs font-medium text-neutral-700 dark:text-neutral-300"
+                    >
                       Mobile number
                     </label>
-                    <div className="mt-1 flex gap-2">
+                    <div className="mt-1.5 flex gap-2">
                       <select
                         value={phoneCountryCode}
                         onChange={(e) => setPhoneCountryCode(e.target.value)}
                         aria-label="Country code"
-                        className="w-24 rounded-xl border border-neutral-300 bg-white px-2 py-2.5 text-sm font-semibold text-neutral-950 focus:border-[#1D4ED8] focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-white dark:focus:border-[#60A5FA]"
+                        className="w-24 rounded-xl border border-neutral-300 bg-white px-2 py-2.5 text-sm font-medium text-neutral-950 focus:border-neutral-950 focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-white dark:focus:border-neutral-300"
                       >
                         <option value="+91">IN +91</option>
                         <option value="+1">US +1</option>
@@ -722,38 +777,35 @@ export function AuthPage({ onNavigate, onToast }: AuthPageProps) {
                         <option value="+49">DE +49</option>
                       </select>
                       <input
+                        id="auth-phone-local"
                         type="tel"
                         required
                         autoComplete="tel"
                         value={phoneLocal}
                         onChange={(e) => setPhoneLocal(e.target.value)}
-                        placeholder="9876543210 or +919876543210"
-                        className="flex-1 rounded-xl border border-neutral-300 bg-white px-3.5 py-2.5 text-sm text-neutral-950 focus:border-[#1D4ED8] focus:bg-white focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-white dark:focus:border-[#60A5FA] dark:focus:bg-neutral-950"
+                        placeholder="9876543210"
+                        className="flex-1 rounded-xl border border-neutral-300 bg-white px-3.5 py-2.5 text-sm text-neutral-950 placeholder:text-neutral-400 focus:border-neutral-950 focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-white dark:placeholder:text-neutral-500 dark:focus:border-neutral-300"
                       />
                     </div>
                     {normalizedPhone && (
-                      <p className="mt-1 font-mono text-[11px] text-neutral-500 dark:text-neutral-400">
-                        Will send SMS to <span className="text-neutral-900 dark:text-neutral-200">{normalizedPhone}</span>
+                      <p className="mt-1.5 font-mono text-[11px] text-neutral-500 dark:text-neutral-400">
+                        Code will be sent to <span className="text-neutral-900 dark:text-neutral-200">{normalizedPhone}</span>
                       </p>
                     )}
                   </div>
-                  <button
-                    type="submit"
-                    disabled={submitting}
-                    className="cartoon-pop flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border-2 border-neutral-950 bg-neutral-950 px-4 text-sm font-bold text-white hover:bg-[#1D4ED8] hover:border-[#1D4ED8] disabled:opacity-60 dark:border-white dark:bg-white dark:text-neutral-950 dark:hover:bg-[#1D4ED8] dark:hover:border-[#1D4ED8] dark:hover:text-white"
-                  >
+                  <button type="submit" disabled={submitting} className={primaryBtnClass}>
                     {activeProvider === 'phone' && <Loader2 className="h-4 w-4 animate-spin" />}
                     <span>
                       {phoneStage === 'verifying'
-                        ? 'Verifying check...'
+                        ? 'Verifying...'
                         : phoneStage === 'sending'
-                          ? 'Sending SMS...'
-                          : 'Send SMS Code'}
+                          ? 'Sending code...'
+                          : 'Send SMS code'}
                     </span>
                   </button>
                 </form>
               ) : (
-                <form onSubmit={handleVerifyPhoneOtp} className="space-y-3.5">
+                <form onSubmit={handleVerifyPhoneOtp} className="space-y-4">
                   <p className="text-xs text-neutral-600 dark:text-neutral-400">
                     Enter the 6-digit code sent to{' '}
                     <strong className="font-mono text-neutral-950 dark:text-white">
@@ -762,10 +814,14 @@ export function AuthPage({ onNavigate, onToast }: AuthPageProps) {
                     .
                   </p>
                   <div>
-                    <label className="block text-xs font-bold text-neutral-700 dark:text-neutral-300">
+                    <label
+                      htmlFor="auth-otp-code"
+                      className="block text-xs font-medium text-neutral-700 dark:text-neutral-300"
+                    >
                       Verification code
                     </label>
                     <input
+                      id="auth-otp-code"
                       type="text"
                       inputMode="numeric"
                       required
@@ -779,19 +835,19 @@ export function AuthPage({ onNavigate, onToast }: AuthPageProps) {
                   <button
                     type="submit"
                     disabled={submitting || otpCode.length < 6}
-                    className="cartoon-pop flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border-2 border-neutral-950 bg-neutral-950 px-4 text-sm font-bold text-white hover:bg-[#E11D48] hover:border-[#E11D48] disabled:opacity-60 dark:border-white dark:bg-white dark:text-neutral-950 dark:hover:bg-[#E11D48] dark:hover:border-[#E11D48] dark:hover:text-white"
+                    className={primaryBtnClass}
                   >
                     {activeProvider === 'phone' && <Loader2 className="h-4 w-4 animate-spin" />}
-                    <span>Verify & Continue</span>
+                    <span>Verify &amp; continue</span>
                   </button>
                   <div className="flex items-center justify-between text-xs">
                     <button
                       type="button"
                       disabled={submitting || resendCooldown > 0}
                       onClick={() => void sendOtpToNormalizedPhone()}
-                      className="font-semibold text-[#1D4ED8] hover:underline disabled:text-neutral-400 disabled:no-underline dark:text-[#60A5FA]"
+                      className="font-medium text-neutral-900 underline underline-offset-2 disabled:text-neutral-400 disabled:no-underline dark:text-neutral-200"
                     >
-                      {resendCooldown > 0 ? `Resend in ${resendCooldown}s` : 'Resend SMS code'}
+                      {resendCooldown > 0 ? `Resend in ${resendCooldown}s` : 'Resend code'}
                     </button>
                     <button
                       type="button"
@@ -803,9 +859,9 @@ export function AuthPage({ onNavigate, onToast }: AuthPageProps) {
                         destroyRecaptcha();
                         clearFeedback();
                       }}
-                      className="font-semibold text-neutral-600 hover:text-neutral-950 dark:text-neutral-400 dark:hover:text-white"
+                      className="font-medium text-neutral-600 hover:text-neutral-950 dark:text-neutral-400 dark:hover:text-white"
                     >
-                      Use a different number
+                      Change number
                     </button>
                   </div>
                 </form>
@@ -820,7 +876,7 @@ export function AuthPage({ onNavigate, onToast }: AuthPageProps) {
           {activeErrorMessage && (
             <div
               role="alert"
-              className="mt-4 space-y-2 rounded-xl border border-red-300 bg-red-50 px-3.5 py-3 text-xs font-medium text-red-800 dark:border-red-800 dark:bg-red-950/60 dark:text-red-200"
+              className="mt-4 space-y-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-3 text-xs font-medium text-red-800 dark:border-red-900 dark:bg-red-950/50 dark:text-red-200"
             >
               <p>{activeErrorMessage}</p>
               {localError?.code && localError.code !== 'auth/unknown' && (
@@ -836,7 +892,7 @@ export function AuthPage({ onNavigate, onToast }: AuthPageProps) {
                   <button
                     type="button"
                     onClick={() => void handleCopyDomain(localError.unauthorizedDomain!)}
-                    className="inline-flex items-center gap-1 rounded-lg bg-red-700 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-red-800"
+                    className="inline-flex items-center gap-1 rounded-lg bg-neutral-950 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-neutral-800 dark:bg-white dark:text-neutral-950"
                   >
                     {copiedDomain ? (
                       <>
@@ -856,7 +912,7 @@ export function AuthPage({ onNavigate, onToast }: AuthPageProps) {
                 <button
                   type="button"
                   onClick={() => void refreshProfile()}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-red-300 bg-white px-2.5 py-1 text-[11px] font-bold text-red-800 hover:bg-red-100 dark:border-red-700 dark:bg-neutral-900 dark:text-red-200"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-red-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-red-800 hover:bg-red-100 dark:border-red-800 dark:bg-neutral-900 dark:text-red-200"
                 >
                   <RefreshCw className="h-3 w-3" />
                   <span>Retry workspace sync</span>
@@ -870,20 +926,20 @@ export function AuthPage({ onNavigate, onToast }: AuthPageProps) {
             type="button"
             disabled={submitting}
             onClick={() => void handleProvider('guest', 'Guest', signInGuest)}
-            className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-neutral-300 py-2.5 text-xs font-bold text-neutral-700 transition-colors hover:border-[#E11D48] hover:text-[#E11D48] disabled:opacity-60 dark:border-neutral-700 dark:text-neutral-300 dark:hover:border-[#FB7185] dark:hover:text-[#FB7185]"
+            className="mt-4 flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl border border-neutral-200 bg-transparent text-xs font-medium text-neutral-700 transition-colors hover:bg-neutral-50 hover:text-neutral-950 disabled:opacity-60 dark:border-neutral-800 dark:text-neutral-300 dark:hover:bg-neutral-900 dark:hover:text-white"
           >
             {activeProvider === 'guest' ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
             ) : (
               <UserRound className="h-3.5 w-3.5" aria-hidden="true" />
             )}
-            <span>Continue as Guest (pick @username next)</span>
+            <span>Continue as guest</span>
           </button>
 
-          <div className="mt-5 flex items-start gap-2.5 rounded-xl border border-neutral-200 bg-neutral-50 p-3 text-xs text-neutral-600 dark:border-neutral-800 dark:bg-neutral-900 dark:text-neutral-400">
-            <LockKeyhole className="mt-0.5 h-4 w-4 shrink-0 text-[#1D4ED8] dark:text-[#60A5FA]" aria-hidden="true" />
+          <div className="mt-5 flex items-start gap-2.5 border-t border-neutral-200 pt-4 text-[11px] leading-relaxed text-neutral-500 dark:border-neutral-800 dark:text-neutral-400">
+            <LockKeyhole className="mt-0.5 h-3.5 w-3.5 shrink-0 text-neutral-700 dark:text-neutral-300" aria-hidden="true" />
             <p>
-              Tokens are verified server-side and never written to localStorage. Your profile and workspace are securely stored in PostgreSQL.
+              Tokens are verified server-side and never written to localStorage. Account data is stored in PostgreSQL.
             </p>
           </div>
         </div>

@@ -18,10 +18,20 @@ export interface AuthContext {
   activeOrgId: number | null;
 }
 
+export type WorkspaceRole = 'admin' | 'security_lead' | 'engineer' | 'viewer';
+
+export function normalizeWorkspaceRole(raw: unknown): WorkspaceRole {
+  const s = String(raw || '').toLowerCase();
+  if (s === 'admin') return 'admin';
+  if (s === 'security_lead') return 'security_lead';
+  if (s === 'viewer') return 'viewer';
+  return 'engineer'; // maps legacy 'developer' to 'engineer'
+}
+
 export interface OrgContext {
   orgId: number;
   orgName: string;
-  role: 'admin' | 'developer';
+  role: WorkspaceRole;
 }
 
 export interface AuthRequest extends Request {
@@ -191,7 +201,7 @@ export const requireOrgMembership = async (
     req.orgContext = {
       orgId: chosen.orgId,
       orgName: chosen.orgName,
-      role: chosen.role === 'admin' ? 'admin' : 'developer',
+      role: normalizeWorkspaceRole(chosen.role),
     };
     next();
   } catch (error) {
@@ -200,14 +210,18 @@ export const requireOrgMembership = async (
   }
 };
 
-export const requireOrgAdmin = (
-  req: AuthRequest,
-  res: Response,
-  next: NextFunction
-): void => {
-  if (!req.orgContext || req.orgContext.role !== 'admin') {
-    res.status(403).json({ error: 'Admin permission required for this action.' });
-    return;
-  }
-  next();
-};
+export const requireRole =
+  (...allowed: WorkspaceRole[]) =>
+  (req: AuthRequest, res: Response, next: NextFunction): void => {
+    if (!req.orgContext || !allowed.includes(req.orgContext.role)) {
+      res.status(403).json({
+        error: `Permission denied. Requires role: ${allowed.join(' or ')}.`,
+      });
+      return;
+    }
+    next();
+  };
+
+export const requireOrgAdmin = requireRole('admin');
+export const requireSecurityLeadOrAdmin = requireRole('admin', 'security_lead');
+export const requireWriteAccess = requireRole('admin', 'security_lead', 'engineer');

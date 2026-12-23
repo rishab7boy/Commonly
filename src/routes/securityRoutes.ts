@@ -1,6 +1,6 @@
 import express, { Router } from 'express';
 import { and, desc, eq } from 'drizzle-orm';
-import { db } from '../db/index.ts';
+import { db, withDbRetry } from '../db/index.ts';
 import {
   acceptedRisks,
   auditLogs,
@@ -209,47 +209,56 @@ export function createSecurityApiRouter(): Router {
 
   // Auth / Current user profile + workspace memberships
   router.get('/me', requireAuth, async (req: AuthRequest, res) => {
-    const authCtx = req.authContext!;
-    const memberships = await listUserMemberships(authCtx.userId);
-    const activeOrg =
-      memberships.find((m) => m.orgId === authCtx.activeOrgId) ?? memberships[0] ?? null;
+    try {
+      const authCtx = req.authContext!;
+      const memberships = await withDbRetry(() => listUserMemberships(authCtx.userId));
+      const activeOrg =
+        memberships.find((m) => m.orgId === authCtx.activeOrgId) ?? memberships[0] ?? null;
 
-    if (activeOrg && activeOrg.orgId !== authCtx.activeOrgId) {
-      await db
-        .update(users)
-        .set({ activeOrgId: activeOrg.orgId, updatedAt: new Date() })
-        .where(eq(users.id, authCtx.userId));
+      if (activeOrg && activeOrg.orgId !== authCtx.activeOrgId) {
+        await withDbRetry(() =>
+          db
+            .update(users)
+            .set({ activeOrgId: activeOrg.orgId, updatedAt: new Date() })
+            .where(eq(users.id, authCtx.userId))
+        );
+      }
+
+      const [userRow] = await withDbRetry(() =>
+        db
+          .select()
+          .from(users)
+          .where(eq(users.id, authCtx.userId))
+          .limit(1)
+      );
+
+      res.json({
+        user: {
+          id: authCtx.userId,
+          uid: authCtx.uid,
+          email: userRow?.email ?? authCtx.email,
+          username: userRow?.username ?? null,
+          displayName: userRow?.displayName || authCtx.displayName,
+          jobTitle: userRow?.jobTitle || 'Engineer',
+          bio: userRow?.bio ?? '',
+          phoneNumber: userRow?.phoneNumber || authCtx.phoneNumber || '',
+          avatarColor: userRow?.avatarColor || '#E11D48',
+          profileCompleted: Boolean(userRow?.profileCompleted && userRow?.username),
+          signInProvider: authCtx.signInProvider,
+          createdAt: userRow?.createdAt ?? null,
+          activeOrgId: activeOrg?.orgId ?? null,
+        },
+        organisations: memberships,
+        activeOrganisation: activeOrg,
+        capabilities: {
+          aiConfigured: isAiProviderConfigured(),
+          githubApp: getGitHubAppConfig(),
+        },
+      });
+    } catch (error) {
+      console.error('Error loading /api/security/me:', error);
+      res.status(500).json({ error: 'Signed in, but could not load your workspace profile right now. Please retry.' });
     }
-
-    const [userRow] = await db
-      .select()
-      .from(users)
-      .where(eq(users.id, authCtx.userId))
-      .limit(1);
-
-    res.json({
-      user: {
-        id: authCtx.userId,
-        uid: authCtx.uid,
-        email: userRow?.email ?? authCtx.email,
-        username: userRow?.username ?? null,
-        displayName: userRow?.displayName || authCtx.displayName,
-        jobTitle: userRow?.jobTitle || 'Engineer',
-        bio: userRow?.bio ?? '',
-        phoneNumber: userRow?.phoneNumber || authCtx.phoneNumber || '',
-        avatarColor: userRow?.avatarColor || '#E11D48',
-        profileCompleted: Boolean(userRow?.profileCompleted && userRow?.username),
-        signInProvider: authCtx.signInProvider,
-        createdAt: userRow?.createdAt ?? null,
-        activeOrgId: activeOrg?.orgId ?? null,
-      },
-      organisations: memberships,
-      activeOrganisation: activeOrg,
-      capabilities: {
-        aiConfigured: isAiProviderConfigured(),
-        githubApp: getGitHubAppConfig(),
-      },
-    });
   });
 
   // Update own profile (including unique username)

@@ -544,6 +544,40 @@ var organisationsRelations = relations(organisations, ({ many }) => ({
 }));
 
 // src/db/index.ts
+var TRANSIENT_PG_CODES = /* @__PURE__ */ new Set([
+  "ECONNRESET",
+  "EPIPE",
+  "ETIMEDOUT",
+  "ENOENT",
+  "ECONNREFUSED",
+  "57P01",
+  // admin_shutdown
+  "57P02",
+  // crash_shutdown
+  "57P03",
+  // cannot_connect_now
+  "08000",
+  // connection_exception
+  "08001",
+  // sqlclient_unable_to_establish_sqlconnection
+  "08003",
+  // connection_does_not_exist
+  "08004",
+  // sqlserver_rejected_establishment_of_sqlconnection
+  "08006"
+  // connection_failure
+]);
+function isTransientDbError(err) {
+  if (!err || typeof err !== "object") return false;
+  const rec = err;
+  const code = typeof rec.code === "string" ? rec.code : "";
+  if (code && TRANSIENT_PG_CODES.has(code)) return true;
+  const msg = typeof rec.message === "string" ? rec.message.toLowerCase() : "";
+  if (msg.includes("connection terminated") || msg.includes("timeout expired") || msg.includes("connection error") || msg.includes("econnreset") || msg.includes("cannot connect now") || msg.includes("socket")) {
+    return true;
+  }
+  return rec.cause ? isTransientDbError(rec.cause) : false;
+}
 var createPool = () => {
   if (!global._postgresPool) {
     global._postgresPool = new Pool({
@@ -552,14 +586,41 @@ var createPool = () => {
       password: process.env["SQL_PASSWORD"],
       database: process.env["SQL_DB_NAME"],
       max: 10,
-      connectionTimeoutMillis: 15e3
+      idleTimeoutMillis: 1e4,
+      connectionTimeoutMillis: 2e4,
+      keepAlive: true,
+      keepAliveInitialDelayMillis: 1e4,
+      allowExitOnIdle: true
     });
     global._postgresPool.on("error", (err) => {
-      console.error("Unexpected error on idle SQL pool client:", err);
+      if (isTransientDbError(err)) {
+        return;
+      }
+      const errRec = err;
+      console.error("SQL pool error:", {
+        code: typeof errRec?.code === "string" ? errRec.code : null,
+        message: typeof errRec?.message === "string" ? errRec.message : "Unknown database pool error"
+      });
     });
   }
   return global._postgresPool;
 };
+async function withDbRetry(fn, retries = 2) {
+  let lastErr;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastErr = err;
+      if (attempt < retries && isTransientDbError(err)) {
+        await new Promise((resolve) => setTimeout(resolve, 350 * (attempt + 1)));
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastErr;
+}
 var pool = createPool();
 var db = drizzle(pool, { schema: schema_exports });
 
@@ -598,53 +659,78 @@ function normalizeWorkspaceRole(raw) {
   if (s === "viewer") return "viewer";
   return "engineer";
 }
-async function syncAuthenticatedUser(decoded) {
-  const email = (decoded.email ?? "").toLowerCase();
+async function syncAuthenticatedUser(decoded, options) {
+  const email = (decoded.email ?? "").toLowerCase().trim();
   const phoneNumber = typeof decoded.phone_number === "string" ? decoded.phone_number.trim().slice(0, 32) : "";
   const signInProvider = typeof decoded.firebase?.sign_in_provider === "string" ? decoded.firebase.sign_in_provider : "password";
   const fallbackName = email.split("@")[0] || (phoneNumber ? `User ${phoneNumber.slice(-4)}` : "Guest");
   const displayName = typeof decoded.name === "string" && decoded.name.trim() ? decoded.name.trim().slice(0, 120) : fallbackName;
   try {
-    const updateSet = {
-      updatedAt: /* @__PURE__ */ new Date()
-    };
-    if (email) updateSet.email = email;
-    if (phoneNumber) updateSet.phoneNumber = phoneNumber;
-    const [upserted] = await db.insert(users).values({
-      uid: decoded.uid,
-      email,
-      phoneNumber,
-      displayName
-    }).onConflictDoUpdate({
-      target: users.uid,
-      set: updateSet
-    }).returning();
-    if (email) {
-      await db.update(organisationMemberships).set({
-        userId: upserted.id,
-        status: "active",
-        updatedAt: /* @__PURE__ */ new Date()
-      }).where(
-        and(
-          eq(organisationMemberships.invitedEmail, email),
-          eq(organisationMemberships.status, "invited")
-        )
-      );
+    let created = false;
+    let userRow = await withDbRetry(async () => {
+      const [existing] = await db.select().from(users).where(eq(users.uid, decoded.uid)).limit(1);
+      if (existing) {
+        const needsEmailUpdate = Boolean(email && existing.email !== email);
+        const needsPhoneUpdate = Boolean(phoneNumber && existing.phoneNumber !== phoneNumber);
+        if (needsEmailUpdate || needsPhoneUpdate) {
+          const [updated] = await db.update(users).set({
+            ...needsEmailUpdate ? { email } : {},
+            ...needsPhoneUpdate ? { phoneNumber } : {},
+            updatedAt: /* @__PURE__ */ new Date()
+          }).where(eq(users.id, existing.id)).returning();
+          return updated ?? existing;
+        }
+        return existing;
+      }
+      const [inserted] = await db.insert(users).values({
+        uid: decoded.uid,
+        email,
+        phoneNumber,
+        displayName
+      }).onConflictDoNothing({ target: users.uid }).returning();
+      if (inserted) {
+        created = true;
+        return inserted;
+      }
+      const [raced] = await db.select().from(users).where(eq(users.uid, decoded.uid)).limit(1);
+      if (!raced) {
+        throw new Error("Could not read user profile after concurrent insert.");
+      }
+      return raced;
+    });
+    if (email && (created || options?.checkInvites)) {
+      await withDbRetry(async () => {
+        await db.update(organisationMemberships).set({
+          userId: userRow.id,
+          status: "active",
+          updatedAt: /* @__PURE__ */ new Date()
+        }).where(
+          and(
+            eq(organisationMemberships.invitedEmail, email),
+            eq(organisationMemberships.status, "invited")
+          )
+        );
+      });
     }
     return {
-      userId: upserted.id,
-      uid: upserted.uid,
-      email: upserted.email,
-      username: upserted.username ?? null,
-      displayName: upserted.displayName || displayName,
-      phoneNumber: upserted.phoneNumber || phoneNumber,
-      avatarColor: upserted.avatarColor || "#E11D48",
-      profileCompleted: Boolean(upserted.profileCompleted),
+      userId: userRow.id,
+      uid: userRow.uid,
+      email: userRow.email,
+      username: userRow.username ?? null,
+      displayName: userRow.displayName || displayName,
+      phoneNumber: userRow.phoneNumber || phoneNumber,
+      avatarColor: userRow.avatarColor || "#E11D48",
+      profileCompleted: Boolean(userRow.profileCompleted),
       signInProvider,
-      activeOrgId: upserted.activeOrgId ?? null
+      activeOrgId: userRow.activeOrgId ?? null
     };
   } catch (error) {
-    console.error("Database user sync failed:", error);
+    const errRec = error;
+    console.error("Database user sync failed:", {
+      code: errRec?.code ?? errRec?.cause?.code ?? null,
+      message: errRec?.message ?? String(error),
+      causeMessage: errRec?.cause?.message ?? null
+    });
     throw new Error("Authentication profile sync failed.", { cause: error });
   }
 }
@@ -669,7 +755,9 @@ var requireAuth = async (req, res, next) => {
   }
   try {
     req.user = decoded;
-    req.authContext = await syncAuthenticatedUser(decoded);
+    req.authContext = await syncAuthenticatedUser(decoded, {
+      checkInvites: req.path === "/me"
+    });
     next();
   } catch (error) {
     console.error("Error syncing authenticated user profile:", error);
@@ -684,15 +772,17 @@ var requireOrgMembership = async (req, res, next) => {
   const headerOrg = req.headers["x-org-id"];
   const requestedOrgId = typeof headerOrg === "string" && /^\d+$/.test(headerOrg) ? Number(headerOrg) : req.authContext.activeOrgId;
   try {
-    const memberships = await db.select({
-      orgId: organisationMemberships.orgId,
-      role: organisationMemberships.role,
-      status: organisationMemberships.status,
-      orgName: organisations.name
-    }).from(organisationMemberships).innerJoin(organisations, eq(organisationMemberships.orgId, organisations.id)).where(
-      and(
-        eq(organisationMemberships.userId, req.authContext.userId),
-        eq(organisationMemberships.status, "active")
+    const memberships = await withDbRetry(
+      () => db.select({
+        orgId: organisationMemberships.orgId,
+        role: organisationMemberships.role,
+        status: organisationMemberships.status,
+        orgName: organisations.name
+      }).from(organisationMemberships).innerJoin(organisations, eq(organisationMemberships.orgId, organisations.id)).where(
+        and(
+          eq(organisationMemberships.userId, req.authContext.userId),
+          eq(organisationMemberships.status, "active")
+        )
       )
     );
     if (memberships.length === 0) {
@@ -6071,36 +6161,45 @@ function createSecurityApiRouter() {
     });
   });
   router.get("/me", requireAuth, async (req, res) => {
-    const authCtx = req.authContext;
-    const memberships = await listUserMemberships(authCtx.userId);
-    const activeOrg = memberships.find((m) => m.orgId === authCtx.activeOrgId) ?? memberships[0] ?? null;
-    if (activeOrg && activeOrg.orgId !== authCtx.activeOrgId) {
-      await db.update(users).set({ activeOrgId: activeOrg.orgId, updatedAt: /* @__PURE__ */ new Date() }).where(eq5(users.id, authCtx.userId));
-    }
-    const [userRow] = await db.select().from(users).where(eq5(users.id, authCtx.userId)).limit(1);
-    res.json({
-      user: {
-        id: authCtx.userId,
-        uid: authCtx.uid,
-        email: userRow?.email ?? authCtx.email,
-        username: userRow?.username ?? null,
-        displayName: userRow?.displayName || authCtx.displayName,
-        jobTitle: userRow?.jobTitle || "Engineer",
-        bio: userRow?.bio ?? "",
-        phoneNumber: userRow?.phoneNumber || authCtx.phoneNumber || "",
-        avatarColor: userRow?.avatarColor || "#E11D48",
-        profileCompleted: Boolean(userRow?.profileCompleted && userRow?.username),
-        signInProvider: authCtx.signInProvider,
-        createdAt: userRow?.createdAt ?? null,
-        activeOrgId: activeOrg?.orgId ?? null
-      },
-      organisations: memberships,
-      activeOrganisation: activeOrg,
-      capabilities: {
-        aiConfigured: isAiProviderConfigured(),
-        githubApp: getGitHubAppConfig()
+    try {
+      const authCtx = req.authContext;
+      const memberships = await withDbRetry(() => listUserMemberships(authCtx.userId));
+      const activeOrg = memberships.find((m) => m.orgId === authCtx.activeOrgId) ?? memberships[0] ?? null;
+      if (activeOrg && activeOrg.orgId !== authCtx.activeOrgId) {
+        await withDbRetry(
+          () => db.update(users).set({ activeOrgId: activeOrg.orgId, updatedAt: /* @__PURE__ */ new Date() }).where(eq5(users.id, authCtx.userId))
+        );
       }
-    });
+      const [userRow] = await withDbRetry(
+        () => db.select().from(users).where(eq5(users.id, authCtx.userId)).limit(1)
+      );
+      res.json({
+        user: {
+          id: authCtx.userId,
+          uid: authCtx.uid,
+          email: userRow?.email ?? authCtx.email,
+          username: userRow?.username ?? null,
+          displayName: userRow?.displayName || authCtx.displayName,
+          jobTitle: userRow?.jobTitle || "Engineer",
+          bio: userRow?.bio ?? "",
+          phoneNumber: userRow?.phoneNumber || authCtx.phoneNumber || "",
+          avatarColor: userRow?.avatarColor || "#E11D48",
+          profileCompleted: Boolean(userRow?.profileCompleted && userRow?.username),
+          signInProvider: authCtx.signInProvider,
+          createdAt: userRow?.createdAt ?? null,
+          activeOrgId: activeOrg?.orgId ?? null
+        },
+        organisations: memberships,
+        activeOrganisation: activeOrg,
+        capabilities: {
+          aiConfigured: isAiProviderConfigured(),
+          githubApp: getGitHubAppConfig()
+        }
+      });
+    } catch (error) {
+      console.error("Error loading /api/security/me:", error);
+      res.status(500).json({ error: "Signed in, but could not load your workspace profile right now. Please retry." });
+    }
   });
   router.patch("/me", requireAuth, async (req, res) => {
     const userId = req.authContext.userId;
@@ -7520,9 +7619,15 @@ async function createServer() {
   app.get("/healthz", (_req, res) => {
     res.json({ status: "ok", service: "commonly-api" });
   });
-  app.get("/api/posters/day1", (req, res) => {
+  const ALLOWED_POSTERS = /* @__PURE__ */ new Set(["day1", "day2"]);
+  app.get("/api/posters/:day", (req, res) => {
+    const day = String(req.params.day || "").toLowerCase();
+    if (!ALLOWED_POSTERS.has(day)) {
+      res.status(404).json({ error: "Poster not found." });
+      return;
+    }
     const format = req.query.format === "jpg" ? "jpg" : "png";
-    const fileName = `commonly-day1-poster.${format}`;
+    const fileName = `commonly-${day}-poster.${format}`;
     const candidates = [
       path2.resolve(__dirname, "public", fileName),
       path2.resolve(__dirname, "dist", fileName)

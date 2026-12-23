@@ -726,10 +726,16 @@ async function createServer() {
     res.json({ status: 'ok', service: 'commonly-api' });
   });
 
-  // Direct attachment download for the Building in Public Day 01 poster (PNG/JPG)
-  app.get('/api/posters/day1', (req, res) => {
+  // Direct attachment download for Building in Public posters (Day 01 / Day 02, PNG/JPG)
+  const ALLOWED_POSTERS = new Set(['day1', 'day2']);
+  app.get('/api/posters/:day', (req, res) => {
+    const day = String(req.params.day || '').toLowerCase();
+    if (!ALLOWED_POSTERS.has(day)) {
+      res.status(404).json({ error: 'Poster not found.' });
+      return;
+    }
     const format = req.query.format === 'jpg' ? 'jpg' : 'png';
-    const fileName = `commonly-day1-poster.${format}`;
+    const fileName = `commonly-${day}-poster.${format}`;
     const candidates = [
       path.resolve(__dirname, 'public', fileName),
       path.resolve(__dirname, 'dist', fileName),

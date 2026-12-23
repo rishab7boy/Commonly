@@ -150,16 +150,38 @@ export function SecurityAuthProvider({ children }: { children: ReactNode }) {
     setProfileLoading(true);
     setAuthError(null);
     try {
-      const res = await authFetch('/api/security/me');
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.error || 'Could not load workspace profile.');
+      let lastErr: Error | null = null;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          const res = await authFetch('/api/security/me');
+          if (!res.ok) {
+            const body = await res.json().catch(() => ({}));
+            const err = new Error(body.error || 'Could not load workspace profile.');
+            if (res.status >= 500 && attempt < 2) {
+              lastErr = err;
+              await new Promise((resolve) => setTimeout(resolve, 900 * (attempt + 1)));
+              continue;
+            }
+            throw err;
+          }
+          const data = await res.json();
+          setUser(data.user);
+          setOrganisations(data.organisations ?? []);
+          setActiveOrg(data.activeOrganisation ?? null);
+          setCapabilities(data.capabilities ?? null);
+          return;
+        } catch (err) {
+          const normalized = err instanceof Error ? err : new Error('Workspace sync error.');
+          lastErr = normalized;
+          const isNetwork = normalized.name === 'TypeError' || /failed to fetch|network/i.test(normalized.message);
+          if (isNetwork && attempt < 2) {
+            await new Promise((resolve) => setTimeout(resolve, 900 * (attempt + 1)));
+            continue;
+          }
+          throw normalized;
+        }
       }
-      const data = await res.json();
-      setUser(data.user);
-      setOrganisations(data.organisations ?? []);
-      setActiveOrg(data.activeOrganisation ?? null);
-      setCapabilities(data.capabilities ?? null);
+      throw lastErr || new Error('Could not load workspace profile.');
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : 'Workspace sync error.');
     } finally {

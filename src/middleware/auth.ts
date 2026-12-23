@@ -2,7 +2,7 @@ import type { Request, Response, NextFunction } from 'express';
 import type { DecodedIdToken } from 'firebase-admin/auth';
 import { and, eq } from 'drizzle-orm';
 import { adminAuth } from '../lib/firebase-admin.ts';
-import { db } from '../db/index.ts';
+import { db, withDbRetry } from '../db/index.ts';
 import { organisationMemberships, organisations, users } from '../db/schema.ts';
 
 export interface AuthContext {
@@ -40,8 +40,11 @@ export interface AuthRequest extends Request {
   orgContext?: OrgContext;
 }
 
-export async function syncAuthenticatedUser(decoded: DecodedIdToken): Promise<AuthContext> {
-  const email = (decoded.email ?? '').toLowerCase();
+export async function syncAuthenticatedUser(
+  decoded: DecodedIdToken,
+  options?: { checkInvites?: boolean }
+): Promise<AuthContext> {
+  const email = (decoded.email ?? '').toLowerCase().trim();
   const phoneNumber =
     typeof decoded.phone_number === 'string' ? decoded.phone_number.trim().slice(0, 32) : '';
   const signInProvider =
@@ -56,61 +59,98 @@ export async function syncAuthenticatedUser(decoded: DecodedIdToken): Promise<Au
       : fallbackName;
 
   try {
-    const updateSet: {
-      updatedAt: Date;
-      email?: string;
-      phoneNumber?: string;
-    } = {
-      updatedAt: new Date(),
-    };
-    if (email) updateSet.email = email;
-    if (phoneNumber) updateSet.phoneNumber = phoneNumber;
+    let created = false;
+    let userRow = await withDbRetry(async () => {
+      const [existing] = await db
+        .select()
+        .from(users)
+        .where(eq(users.uid, decoded.uid))
+        .limit(1);
 
-    const [upserted] = await db
-      .insert(users)
-      .values({
-        uid: decoded.uid,
-        email,
-        phoneNumber,
-        displayName,
-      })
-      .onConflictDoUpdate({
-        target: users.uid,
-        set: updateSet,
-      })
-      .returning();
+      if (existing) {
+        const needsEmailUpdate = Boolean(email && existing.email !== email);
+        const needsPhoneUpdate = Boolean(phoneNumber && existing.phoneNumber !== phoneNumber);
+        if (needsEmailUpdate || needsPhoneUpdate) {
+          const [updated] = await db
+            .update(users)
+            .set({
+              ...(needsEmailUpdate ? { email } : {}),
+              ...(needsPhoneUpdate ? { phoneNumber } : {}),
+              updatedAt: new Date(),
+            })
+            .where(eq(users.id, existing.id))
+            .returning();
+          return updated ?? existing;
+        }
+        return existing;
+      }
 
-    // Activate any pending email invitations for this verified email
-    if (email) {
-      await db
-        .update(organisationMemberships)
-        .set({
-          userId: upserted.id,
-          status: 'active',
-          updatedAt: new Date(),
+      // Race-safe insert when signing in for the first time with parallel requests
+      const [inserted] = await db
+        .insert(users)
+        .values({
+          uid: decoded.uid,
+          email,
+          phoneNumber,
+          displayName,
         })
-        .where(
-          and(
-            eq(organisationMemberships.invitedEmail, email),
-            eq(organisationMemberships.status, 'invited')
-          )
-        );
+        .onConflictDoNothing({ target: users.uid })
+        .returning();
+
+      if (inserted) {
+        created = true;
+        return inserted;
+      }
+
+      const [raced] = await db
+        .select()
+        .from(users)
+        .where(eq(users.uid, decoded.uid))
+        .limit(1);
+      if (!raced) {
+        throw new Error('Could not read user profile after concurrent insert.');
+      }
+      return raced;
+    });
+
+    // Activate any pending email invitations on first sign-in or /me sync
+    if (email && (created || options?.checkInvites)) {
+      await withDbRetry(async () => {
+        await db
+          .update(organisationMemberships)
+          .set({
+            userId: userRow.id,
+            status: 'active',
+            updatedAt: new Date(),
+          })
+          .where(
+            and(
+              eq(organisationMemberships.invitedEmail, email),
+              eq(organisationMemberships.status, 'invited')
+            )
+          );
+      });
     }
 
     return {
-      userId: upserted.id,
-      uid: upserted.uid,
-      email: upserted.email,
-      username: upserted.username ?? null,
-      displayName: upserted.displayName || displayName,
-      phoneNumber: upserted.phoneNumber || phoneNumber,
-      avatarColor: upserted.avatarColor || '#E11D48',
-      profileCompleted: Boolean(upserted.profileCompleted),
+      userId: userRow.id,
+      uid: userRow.uid,
+      email: userRow.email,
+      username: userRow.username ?? null,
+      displayName: userRow.displayName || displayName,
+      phoneNumber: userRow.phoneNumber || phoneNumber,
+      avatarColor: userRow.avatarColor || '#E11D48',
+      profileCompleted: Boolean(userRow.profileCompleted),
       signInProvider,
-      activeOrgId: upserted.activeOrgId ?? null,
+      activeOrgId: userRow.activeOrgId ?? null,
     };
   } catch (error) {
-    console.error('Database user sync failed:', error);
+    const errRec = error as { code?: unknown; message?: unknown; cause?: { code?: unknown; message?: unknown } };
+    console.error('Database user sync failed:', {
+      code: errRec?.code ?? errRec?.cause?.code ?? null,
+      message: errRec?.message ?? String(error),
+      causeMessage: errRec?.cause?.message ?? null,
+    });
     throw new Error('Authentication profile sync failed.', { cause: error });
   }
 }
@@ -143,7 +183,9 @@ export const requireAuth = async (
 
   try {
     req.user = decoded;
-    req.authContext = await syncAuthenticatedUser(decoded);
+    req.authContext = await syncAuthenticatedUser(decoded, {
+      checkInvites: req.path === '/me',
+    });
     next();
   } catch (error) {
     console.error('Error syncing authenticated user profile:', error);
@@ -168,21 +210,23 @@ export const requireOrgMembership = async (
       : req.authContext.activeOrgId;
 
   try {
-    const memberships = await db
-      .select({
-        orgId: organisationMemberships.orgId,
-        role: organisationMemberships.role,
-        status: organisationMemberships.status,
-        orgName: organisations.name,
-      })
-      .from(organisationMemberships)
-      .innerJoin(organisations, eq(organisationMemberships.orgId, organisations.id))
-      .where(
-        and(
-          eq(organisationMemberships.userId, req.authContext.userId),
-          eq(organisationMemberships.status, 'active')
+    const memberships = await withDbRetry(() =>
+      db
+        .select({
+          orgId: organisationMemberships.orgId,
+          role: organisationMemberships.role,
+          status: organisationMemberships.status,
+          orgName: organisations.name,
+        })
+        .from(organisationMemberships)
+        .innerJoin(organisations, eq(organisationMemberships.orgId, organisations.id))
+        .where(
+          and(
+            eq(organisationMemberships.userId, req.authContext!.userId),
+            eq(organisationMemberships.status, 'active')
+          )
         )
-      );
+    );
 
     if (memberships.length === 0) {
       res.status(403).json({ error: 'No active organisation workspace found. Complete onboarding first.' });

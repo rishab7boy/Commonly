@@ -5,6 +5,7 @@ import {
   Bot,
   Building2,
   CalendarClock,
+  Check,
   ChevronDown,
   ClipboardCheck,
   FileBarChart2,
@@ -20,12 +21,12 @@ import {
   ShieldAlert,
   ShieldCheck,
   Sun,
+  Trash2,
   Users,
   X,
 } from 'lucide-react';
 import { BrandMark } from '../BrandMark';
 import { UserAvatar } from '../UserAvatar';
-import { ComingSoonBadge } from './SecurityIndicators';
 import { useSecurityAuth } from '../../contexts/SecurityAuthContext';
 import type { AppRoute } from '../../types/commonly';
 
@@ -97,8 +98,13 @@ export function SecurityLayout({
   const { user, organisations, activeOrg, switchOrganisation, signOutUser, apiFetch } = useSecurityAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [notifFilter, setNotifFilter] = useState<'all' | 'unread'>('all');
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [channels, setChannels] = useState<{
+    email: { configured: boolean; label: string; enabled: boolean };
+    slack: { configured: boolean };
+  } | null>(null);
 
   const loadNotifications = useCallback(async () => {
     if (!activeOrg) return;
@@ -108,6 +114,9 @@ export function SecurityLayout({
         const json = await res.json();
         setNotifications(json.notifications ?? []);
         setUnreadCount(json.unreadCount ?? 0);
+        if (json.channels) {
+          setChannels(json.channels);
+        }
       }
     } catch {
       // fail silently for header bell
@@ -116,12 +125,34 @@ export function SecurityLayout({
 
   useEffect(() => {
     void loadNotifications();
-  }, [loadNotifications]);
+    if (!activeOrg) return;
+    const timer = window.setInterval(() => void loadNotifications(), 45000);
+    return () => window.clearInterval(timer);
+  }, [activeOrg, loadNotifications]);
 
   const markAllRead = async () => {
     await apiFetch('/api/security/notifications/read-all', { method: 'POST' });
     void loadNotifications();
   };
+
+  const markOneRead = async (id: number) => {
+    await apiFetch(`/api/security/notifications/${id}/read`, { method: 'POST' });
+    void loadNotifications();
+  };
+
+  const deleteNotification = async (id: number) => {
+    await apiFetch(`/api/security/notifications/${id}`, { method: 'DELETE' });
+    void loadNotifications();
+  };
+
+  const clearReadNotifications = async () => {
+    await apiFetch('/api/security/notifications/clear-read', { method: 'POST' });
+    void loadNotifications();
+  };
+
+  const visibleNotifications =
+    notifFilter === 'unread' ? notifications.filter((n) => !n.read) : notifications;
+  const readCount = notifications.length - unreadCount;
 
   const isNavActive = (itemRoute: AppRoute) => {
     if (itemRoute === '/security') return currentRoute === '/security';
@@ -349,54 +380,142 @@ export function SecurityLayout({
               <div
                 role="dialog"
                 aria-label="Notification centre"
-                className="fixed right-4 top-14 z-50 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-neutral-300 bg-white p-4 shadow-lg dark:border-neutral-700 dark:bg-[#141414]"
+                className="fixed right-4 top-14 z-50 w-96 max-w-[calc(100vw-2rem)] rounded-xl border border-neutral-300 bg-white p-4 shadow-lg dark:border-neutral-700 dark:bg-[#141414]"
               >
-                <div className="flex items-center justify-between gap-2 pb-2 border-b border-neutral-200 dark:border-neutral-800">
-                  <p className="text-xs font-bold text-neutral-950 dark:text-white">
-                    Notification Centre
-                  </p>
-                  {unreadCount > 0 && activeOrg?.role !== 'viewer' && (
-                    <button
-                      type="button"
-                      onClick={() => void markAllRead()}
-                      className="text-[11px] font-semibold underline underline-offset-2 text-neutral-700 dark:text-neutral-300"
-                    >
-                      Mark all read
-                    </button>
-                  )}
+                <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-neutral-200 dark:border-neutral-800">
+                  <div className="flex items-center gap-2">
+                    <p className="text-xs font-bold text-neutral-950 dark:text-white">
+                      Notification Centre
+                    </p>
+                    <div className="inline-flex rounded-lg border border-neutral-200 bg-neutral-100 p-0.5 text-[10px] font-semibold dark:border-neutral-700 dark:bg-neutral-900">
+                      {(['all', 'unread'] as const).map((tab) => (
+                        <button
+                          key={tab}
+                          type="button"
+                          onClick={() => setNotifFilter(tab)}
+                          className={`rounded-md px-2 py-0.5 capitalize transition-colors ${
+                            notifFilter === tab
+                              ? 'bg-white text-neutral-950 shadow-sm dark:bg-neutral-800 dark:text-white'
+                              : 'text-neutral-500 hover:text-neutral-900 dark:hover:text-neutral-200'
+                          }`}
+                        >
+                          {tab}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {unreadCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => void markAllRead()}
+                        className="text-[11px] font-semibold text-[#2563EB] hover:underline dark:text-[#60A5FA]"
+                      >
+                        Mark all read
+                      </button>
+                    )}
+                    {readCount > 0 && activeOrg?.role !== 'viewer' && (
+                      <button
+                        type="button"
+                        onClick={() => void clearReadNotifications()}
+                        className="text-[11px] font-medium text-neutral-500 hover:text-neutral-900 dark:hover:text-neutral-200"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
                 </div>
 
-                <div className="mt-2 max-h-60 overflow-y-auto space-y-2">
-                  {notifications.length === 0 ? (
-                    <p className="py-4 text-center text-xs text-neutral-500">
-                      No notifications yet. Quiet days are good days.
+                <div className="mt-2.5 max-h-72 overflow-y-auto space-y-2">
+                  {visibleNotifications.length === 0 ? (
+                    <p className="py-5 text-center text-xs text-neutral-500">
+                      {notifFilter === 'unread'
+                        ? 'All caught up — no unread notifications.'
+                        : 'No notifications yet. Quiet days are good days.'}
                     </p>
                   ) : (
-                    notifications.slice(0, 8).map((n) => (
+                    visibleNotifications.slice(0, 20).map((n) => (
                       <div
                         key={n.id}
                         className={`rounded-lg border p-2.5 text-xs ${
                           n.read
                             ? 'border-neutral-200 bg-neutral-50/70 dark:border-neutral-800 dark:bg-neutral-900/40'
-                            : 'border-neutral-900 bg-white dark:border-neutral-500 dark:bg-neutral-900'
+                            : 'border-neutral-900 bg-white dark:border-[#60A5FA]/70 dark:bg-neutral-900'
                         }`}
                       >
-                        <p className="font-semibold text-neutral-950 dark:text-white">{n.title}</p>
-                        <p className="mt-0.5 text-[11px] text-neutral-600 dark:text-neutral-400">{n.body}</p>
+                        <div className="flex items-start justify-between gap-2">
+                          <p className="font-semibold text-neutral-950 dark:text-white leading-snug">
+                            {n.title}
+                          </p>
+                          <div className="flex items-center gap-1 shrink-0">
+                            {!n.read && (
+                              <button
+                                type="button"
+                                onClick={() => void markOneRead(n.id)}
+                                title="Mark read"
+                                aria-label="Mark notification as read"
+                                className="rounded p-1 text-neutral-500 hover:bg-neutral-100 hover:text-neutral-950 dark:hover:bg-neutral-800 dark:hover:text-white"
+                              >
+                                <Check className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                            {activeOrg?.role !== 'viewer' && (
+                              <button
+                                type="button"
+                                onClick={() => void deleteNotification(n.id)}
+                                title="Dismiss"
+                                aria-label="Dismiss notification"
+                                className="rounded p-1 text-neutral-400 hover:bg-neutral-100 hover:text-red-600 dark:hover:bg-neutral-800 dark:hover:text-red-400"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                        <p className="mt-0.5 text-[11px] leading-relaxed text-neutral-600 dark:text-neutral-400">
+                          {n.body}
+                        </p>
                       </div>
                     ))
                   )}
                 </div>
 
-                <div className="mt-3 space-y-1.5 border-t border-neutral-200 pt-2.5 text-[11px] text-neutral-600 dark:border-neutral-800 dark:text-neutral-400">
+                <div className="mt-3 space-y-2 border-t border-neutral-200 pt-2.5 text-[11px] text-neutral-600 dark:border-neutral-800 dark:text-neutral-400">
                   <div className="flex items-center justify-between">
                     <span>Email alerts</span>
-                    <ComingSoonBadge />
+                    <span
+                      className={`font-semibold ${
+                        channels?.email.configured && channels.email.enabled
+                          ? 'text-emerald-700 dark:text-emerald-400'
+                          : 'text-amber-700 dark:text-amber-400'
+                      }`}
+                    >
+                      {channels?.email.configured
+                        ? channels.email.enabled
+                          ? `Connected · ${channels.email.label}`
+                          : 'Paused in settings'
+                        : 'Setup needed'}
+                    </span>
                   </div>
                   <div className="flex items-center justify-between">
-                    <span>Slack webhook alerts</span>
-                    <ComingSoonBadge />
+                    <span>Slack webhook</span>
+                    <span
+                      className={`font-semibold ${
+                        channels?.slack.configured
+                          ? 'text-emerald-700 dark:text-emerald-400'
+                          : 'text-neutral-500 dark:text-neutral-400'
+                      }`}
+                    >
+                      {channels?.slack.configured ? 'Connected' : 'Not set'}
+                    </span>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => handleNav('/security/settings')}
+                    className="mt-1 flex w-full items-center justify-center rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-1.5 text-[11px] font-semibold text-neutral-900 transition-colors hover:border-[#2563EB] hover:text-[#1D4ED8] dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100 dark:hover:border-[#60A5FA] dark:hover:text-[#60A5FA]"
+                  >
+                    Email &amp; alert settings →
+                  </button>
                 </div>
               </div>
             )}

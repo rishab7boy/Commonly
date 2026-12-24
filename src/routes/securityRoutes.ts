@@ -42,6 +42,11 @@ import {
 } from '../services/security/scannerNormalizer.ts';
 import { listGitHubUserRepositories } from '../services/security/liveRepoScanner.ts';
 import {
+  isValidEmail,
+  parseNotificationSettings,
+  sendSignInConfirmationEmail,
+} from '../services/security/emailService.ts';
+import {
   buildAndSaveReport,
   connectGitHubInstallationForOrg,
   createWorkspaceForUser,
@@ -431,8 +436,107 @@ export function createSecurityApiRouter(): Router {
     });
   });
 
-  // Mark notifications read
-  router.post('/notifications/read-all', requireAuth, requireOrgMembership, requireWriteAccess, async (req: AuthRequest, res) => {
+  // Server-side dedupe map so refreshes never spam sign-in confirmation emails
+  const recentSignInConfirmations = new Map<string, number>();
+
+  // Send sign-in confirmation email + log in-app notification for the authenticated user
+  router.post('/auth/signin-confirm', requireAuth, async (req: AuthRequest, res) => {
+    const authCtx = req.authContext!;
+    const email = authCtx.email?.trim().toLowerCase();
+    if (!email || !isValidEmail(email)) {
+      res.json({
+        ok: true,
+        emailSent: false,
+        status: 'no_email',
+        message: 'No email address is attached to this sign-in method.',
+      });
+      return;
+    }
+
+    const now = Date.now();
+    const lastSent = recentSignInConfirmations.get(authCtx.uid) ?? 0;
+    if (now - lastSent < 5 * 60_000) {
+      res.json({
+        ok: true,
+        emailSent: false,
+        status: 'deduped',
+        message: 'Sign-in confirmation already processed for this recent session.',
+      });
+      return;
+    }
+    recentSignInConfirmations.set(authCtx.uid, now);
+    if (recentSignInConfirmations.size > 5000) recentSignInConfirmations.clear();
+
+    const providerLabels: Record<string, string> = {
+      'google.com': 'Google',
+      'github.com': 'GitHub',
+      'microsoft.com': 'Microsoft',
+      'apple.com': 'Apple',
+      password: 'Email & Password',
+      emailLink: 'Email Magic Link',
+      phone: 'Phone SMS',
+    };
+    const providerLabel = providerLabels[authCtx.signInProvider] || authCtx.signInProvider || 'Account Sign-In';
+    const signedInAt = new Date().toISOString().replace('T', ' ').slice(0, 19);
+
+    let workspaceName: string | undefined;
+    let shouldSendEmail = true;
+    const orgId = authCtx.activeOrgId;
+    if (orgId) {
+      const [org] = await db
+        .select({ name: organisations.name, settingsJson: organisations.settingsJson })
+        .from(organisations)
+        .where(eq(organisations.id, orgId))
+        .limit(1);
+      if (org) {
+        workspaceName = org.name;
+        const notifSettings = parseNotificationSettings(org.settingsJson);
+        shouldSendEmail = notifSettings.emailEnabled && notifSettings.signInEmails;
+      }
+    }
+
+    const emailResult = shouldSendEmail
+      ? await sendSignInConfirmationEmail({
+          to: email,
+          displayName: authCtx.displayName,
+          providerLabel,
+          signedInAt,
+          workspaceName,
+        })
+      : {
+          delivered: false,
+          provider: 'none' as const,
+          status: 'not_configured' as const,
+          message: 'Sign-in confirmation emails are turned off in workspace Settings.',
+        };
+
+    if (orgId) {
+      const notice = emailResult.delivered
+        ? `Confirmation email sent to ${email}.`
+        : emailResult.status === 'not_configured'
+          ? 'In-app login recorded. Configure RESEND_API_KEY or SMTP to send confirmation emails.'
+          : `In-app login recorded. Email delivery failed: ${emailResult.message}`;
+
+      await db.insert(notifications).values({
+        orgId,
+        userId: authCtx.userId,
+        title: `New sign-in via ${providerLabel}`,
+        body: `${email} signed in at ${signedInAt} UTC. ${notice}`,
+        severity: 'info',
+      });
+    }
+
+    res.json({
+      ok: true,
+      emailSent: emailResult.delivered,
+      status: emailResult.status,
+      provider: emailResult.provider,
+      message: emailResult.message,
+    });
+  });
+
+  // Mark notifications read (available to all active workspace members including viewers)
+  router.post('/notifications/read-all', requireAuth, requireOrgMembership, async (req: AuthRequest, res) => {
     await db
       .update(notifications)
       .set({ read: true })

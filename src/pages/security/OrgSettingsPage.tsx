@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Loader2, Save } from 'lucide-react';
+import { Bell, Loader2, Mail, Save, Send } from 'lucide-react';
 import { useSecurityAuth } from '../../contexts/SecurityAuthContext';
 
 export function OrgSettingsPage({
@@ -21,6 +21,27 @@ export function OrgSettingsPage({
   const [slaLow, setSlaLow] = useState('90');
   const [saving, setSaving] = useState(false);
   const [savingSla, setSavingSla] = useState(false);
+
+  // Notifications & email alerts state
+  const [emailEnabled, setEmailEnabled] = useState(true);
+  const [signInEmails, setSignInEmails] = useState(true);
+  const [escalationEmails, setEscalationEmails] = useState(true);
+  const [scanAlertEmails, setScanAlertEmails] = useState(true);
+  const [alertSeverityThreshold, setAlertSeverityThreshold] = useState<'critical' | 'high' | 'medium' | 'low'>('high');
+  const [recipientEmail, setRecipientEmail] = useState('');
+  const [slackWebhookInput, setSlackWebhookInput] = useState('');
+  const [slackConfigured, setSlackConfigured] = useState(false);
+  const [slackWebhookMasked, setSlackWebhookMasked] = useState('');
+  const [emailProvider, setEmailProvider] = useState<{
+    configured: boolean;
+    provider: string;
+    label: string;
+    fromAddress: string | null;
+    setupHint: string | null;
+  } | null>(null);
+  const [savingNotif, setSavingNotif] = useState(false);
+  const [testingChannel, setTestingChannel] = useState<'email' | 'slack' | null>(null);
+  const [testNotice, setTestNotice] = useState<{ ok: boolean; message: string } | null>(null);
 
   const canEditSla = activeOrg?.role === 'admin' || activeOrg?.role === 'security_lead';
 
@@ -60,6 +81,23 @@ export function OrgSettingsPage({
         }
       })
       .catch(() => undefined);
+
+    void apiFetch('/api/security/notifications/settings')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (!active || !json?.settings) return;
+        const s = json.settings;
+        setEmailEnabled(s.emailEnabled !== false);
+        setSignInEmails(s.signInEmails !== false);
+        setEscalationEmails(s.escalationEmails !== false);
+        setScanAlertEmails(s.scanAlertEmails !== false);
+        if (s.alertSeverityThreshold) setAlertSeverityThreshold(s.alertSeverityThreshold);
+        setRecipientEmail(s.recipientEmail || '');
+        setSlackConfigured(Boolean(s.slackConfigured));
+        setSlackWebhookMasked(s.slackWebhookMasked || '');
+        if (json.emailProvider) setEmailProvider(json.emailProvider);
+      })
+      .catch(() => undefined);
     return () => {
       active = false;
     };
@@ -89,6 +127,83 @@ export function OrgSettingsPage({
       onToast(err instanceof Error ? err.message : 'SLA save failed.', 'error');
     } finally {
       setSavingSla(false);
+    }
+  };
+
+  const handleSaveNotifications = async (e: FormEvent) => {
+    e.preventDefault();
+    setSavingNotif(true);
+    setTestNotice(null);
+    try {
+      const payload: Record<string, unknown> = {
+        emailEnabled,
+        signInEmails,
+        escalationEmails,
+        scanAlertEmails,
+        alertSeverityThreshold,
+        recipientEmail: recipientEmail.trim(),
+      };
+      if (slackWebhookInput.trim()) {
+        payload.slackWebhookUrl = slackWebhookInput.trim();
+      }
+      const res = await apiFetch('/api/security/notifications/settings', {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || 'Could not save alert settings.');
+      setSlackWebhookInput('');
+      setSlackConfigured(Boolean(json.settings?.slackConfigured));
+      setSlackWebhookMasked(json.settings?.slackWebhookMasked || '');
+      if (json.emailProvider) setEmailProvider(json.emailProvider);
+      onToast('Notification and email alert settings saved.', 'success');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Save failed.', 'error');
+    } finally {
+      setSavingNotif(false);
+    }
+  };
+
+  const handleClearSlackWebhook = async () => {
+    setSavingNotif(true);
+    try {
+      const res = await apiFetch('/api/security/notifications/settings', {
+        method: 'PATCH',
+        body: JSON.stringify({ clearSlackWebhook: true }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || 'Could not remove Slack webhook.');
+      setSlackConfigured(false);
+      setSlackWebhookMasked('');
+      onToast('Slack webhook removed.', 'info');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Remove failed.', 'error');
+    } finally {
+      setSavingNotif(false);
+    }
+  };
+
+  const handleSendTestAlert = async (channel: 'email' | 'slack') => {
+    setTestingChannel(channel);
+    setTestNotice(null);
+    try {
+      const res = await apiFetch('/api/security/notifications/test', {
+        method: 'POST',
+        body: JSON.stringify({
+          channel,
+          ...(channel === 'email' && recipientEmail.trim() ? { recipientEmail: recipientEmail.trim() } : {}),
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || 'Test alert failed.');
+      setTestNotice({ ok: Boolean(json.delivered), message: json.message || 'Done.' });
+      onToast(json.message || 'Test processed.', json.delivered ? 'success' : 'info');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Test alert failed.';
+      setTestNotice({ ok: false, message: msg });
+      onToast(msg, 'error');
+    } finally {
+      setTestingChannel(null);
     }
   };
 
@@ -357,6 +472,222 @@ export function OrgSettingsPage({
             Only workspace Admins or Security Leads can change SLA targets.
           </p>
         )}
+      </form>
+
+      {/* Notifications, Sign-In Confirmation & Email Alerts */}
+      <form
+        onSubmit={handleSaveNotifications}
+        className="rounded-2xl border border-neutral-200 bg-white p-6 space-y-5 dark:border-neutral-800 dark:bg-[#0F172A]"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="flex items-center gap-2 text-base font-bold text-neutral-950 dark:text-white">
+              <Bell className="h-4 w-4" aria-hidden="true" />
+              <span>Notifications &amp; Email Alerts</span>
+            </h2>
+            <p className="mt-1 text-xs text-neutral-600 dark:text-neutral-400">
+              Control sign-in confirmation emails, finding escalations, live scan alerts, and optional Slack webhook delivery.
+            </p>
+          </div>
+          <span
+            className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold ${
+              emailProvider?.configured
+                ? 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300'
+                : 'border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-200'
+            }`}
+          >
+            {emailProvider?.configured
+              ? `Email ready · ${emailProvider.label}`
+              : 'Email provider setup needed'}
+          </span>
+        </div>
+
+        {emailProvider && !emailProvider.configured && (
+          <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs leading-relaxed text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+            <p className="font-semibold">In-app notifications are live. Outbound email needs a server secret:</p>
+            <p className="mt-1">
+              Add <code className="font-mono">RESEND_API_KEY</code> (recommended) or{' '}
+              <code className="font-mono">SMTP_HOST</code>, <code className="font-mono">SMTP_USER</code>, and{' '}
+              <code className="font-mono">SMTP_PASS</code> (plus optional <code className="font-mono">EMAIL_FROM</code>) in your server environment secrets to deliver real sign-in confirmation and security alert emails.
+            </p>
+          </div>
+        )}
+
+        <div className="grid gap-3 sm:grid-cols-2">
+          {[
+            {
+              id: 'notif-email-enabled',
+              label: 'Enable email alerts',
+              desc: 'Master switch for outbound emails from this workspace.',
+              checked: emailEnabled,
+              onChange: setEmailEnabled,
+            },
+            {
+              id: 'notif-signin-emails',
+              label: 'Sign-in confirmation emails',
+              desc: 'Send an email & in-app notice whenever a member signs in.',
+              checked: signInEmails,
+              onChange: setSignInEmails,
+            },
+            {
+              id: 'notif-escalation-emails',
+              label: 'Finding escalation emails',
+              desc: 'Email the manager immediately when a finding is escalated.',
+              checked: escalationEmails,
+              onChange: setEscalationEmails,
+            },
+            {
+              id: 'notif-scan-emails',
+              label: 'Live scan alerts',
+              desc: 'Alert when a scan detects issues at or above the threshold.',
+              checked: scanAlertEmails,
+              onChange: setScanAlertEmails,
+            },
+          ].map((opt) => (
+            <label
+              key={opt.id}
+              htmlFor={opt.id}
+              className="flex cursor-pointer items-start gap-3 rounded-xl border border-neutral-200 p-3.5 hover:bg-neutral-50 dark:border-neutral-800 dark:hover:bg-neutral-900/50"
+            >
+              <input
+                id={opt.id}
+                type="checkbox"
+                disabled={!canEditSla}
+                checked={opt.checked}
+                onChange={(e) => opt.onChange(e.target.checked)}
+                className="mt-0.5 h-4 w-4 accent-[#2563EB]"
+              />
+              <span className="min-w-0">
+                <span className="block text-xs font-semibold text-neutral-950 dark:text-white">
+                  {opt.label}
+                </span>
+                <span className="mt-0.5 block text-[11px] text-neutral-500 dark:text-neutral-400">
+                  {opt.desc}
+                </span>
+              </span>
+            </label>
+          ))}
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div>
+            <label
+              htmlFor="alert-recipient"
+              className="block text-xs font-semibold text-neutral-700 dark:text-neutral-300"
+            >
+              Default alert recipient email (optional)
+            </label>
+            <input
+              id="alert-recipient"
+              type="email"
+              disabled={!canEditSla}
+              value={recipientEmail}
+              onChange={(e) => setRecipientEmail(e.target.value)}
+              placeholder={user?.email || 'security@company.com'}
+              className="mt-1 w-full rounded-xl border border-neutral-300 bg-white px-3.5 py-2 text-sm text-neutral-950 disabled:opacity-60 focus:border-[#2563EB] focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-white dark:focus:border-[#60A5FA]"
+            />
+          </div>
+          <div>
+            <label
+              htmlFor="alert-severity"
+              className="block text-xs font-semibold text-neutral-700 dark:text-neutral-300"
+            >
+              Scan alert severity threshold
+            </label>
+            <select
+              id="alert-severity"
+              disabled={!canEditSla}
+              value={alertSeverityThreshold}
+              onChange={(e) =>
+                setAlertSeverityThreshold(e.target.value as 'critical' | 'high' | 'medium' | 'low')
+              }
+              className="mt-1 w-full rounded-xl border border-neutral-300 bg-white px-3.5 py-2 text-sm text-neutral-950 disabled:opacity-60 dark:border-neutral-700 dark:bg-neutral-950 dark:text-white"
+            >
+              <option value="critical">Critical only</option>
+              <option value="high">High and Critical</option>
+              <option value="medium">Medium and above</option>
+              <option value="low">All findings (Low and above)</option>
+            </select>
+          </div>
+        </div>
+
+        <div>
+          <label
+            htmlFor="slack-webhook"
+            className="block text-xs font-semibold text-neutral-700 dark:text-neutral-300"
+          >
+            Slack Incoming Webhook URL (optional)
+          </label>
+          <div className="mt-1 flex flex-wrap gap-2">
+            <input
+              id="slack-webhook"
+              type="url"
+              disabled={!canEditSla}
+              value={slackWebhookInput}
+              onChange={(e) => setSlackWebhookInput(e.target.value)}
+              placeholder={
+                slackConfigured
+                  ? `Saved: ${slackWebhookMasked}`
+                  : 'https://hooks.slack.com/services/...'
+              }
+              className="min-w-0 flex-1 rounded-xl border border-neutral-300 bg-white px-3.5 py-2 font-mono text-xs text-neutral-950 disabled:opacity-60 focus:border-[#2563EB] focus:outline-none dark:border-neutral-700 dark:bg-neutral-950 dark:text-white dark:focus:border-[#60A5FA]"
+            />
+            {slackConfigured && canEditSla && (
+              <button
+                type="button"
+                disabled={savingNotif}
+                onClick={() => void handleClearSlackWebhook()}
+                className="rounded-xl border border-red-200 px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-50 dark:border-red-900 dark:text-red-300 dark:hover:bg-red-950/40"
+              >
+                Remove
+              </button>
+            )}
+          </div>
+        </div>
+
+        {testNotice && (
+          <div
+            role="status"
+            className={`rounded-xl border px-3.5 py-2.5 text-xs ${
+              testNotice.ok
+                ? 'border-emerald-300 bg-emerald-50 text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200'
+                : 'border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200'
+            }`}
+          >
+            {testNotice.message}
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center gap-2">
+          {canEditSla && (
+            <button
+              type="submit"
+              disabled={savingNotif}
+              className="inline-flex items-center gap-2 rounded-xl bg-neutral-950 px-4 py-2 text-xs font-semibold text-white hover:bg-neutral-800 disabled:opacity-60 dark:bg-white dark:text-neutral-950"
+            >
+              {savingNotif ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+              <span>Save Alert Settings</span>
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={testingChannel !== null || activeOrg?.role === 'viewer'}
+            onClick={() => void handleSendTestAlert('email')}
+            className="inline-flex items-center gap-2 rounded-xl border border-neutral-300 bg-white px-4 py-2 text-xs font-semibold text-neutral-900 hover:border-[#2563EB] hover:text-[#1D4ED8] disabled:opacity-50 dark:border-neutral-700 dark:bg-[#090D16] dark:text-neutral-100"
+          >
+            {testingChannel === 'email' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Mail className="h-4 w-4" />}
+            <span>Send Test Email</span>
+          </button>
+          <button
+            type="button"
+            disabled={testingChannel !== null || !slackConfigured || activeOrg?.role === 'viewer'}
+            onClick={() => void handleSendTestAlert('slack')}
+            className="inline-flex items-center gap-2 rounded-xl border border-neutral-300 bg-white px-4 py-2 text-xs font-semibold text-neutral-900 hover:border-[#2563EB] hover:text-[#1D4ED8] disabled:opacity-50 dark:border-neutral-700 dark:bg-[#090D16] dark:text-neutral-100"
+          >
+            {testingChannel === 'slack' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+            <span>Send Test Slack</span>
+          </button>
+        </div>
       </form>
     </div>
   );

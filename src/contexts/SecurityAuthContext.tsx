@@ -10,6 +10,7 @@ import {
 import {
   createUserWithEmailAndPassword,
   onAuthStateChanged,
+  sendEmailVerification,
   signInWithEmailAndPassword,
   updateProfile,
   type ConfirmationResult,
@@ -169,6 +170,26 @@ export function SecurityAuthProvider({ children }: { children: ReactNode }) {
           setOrganisations(data.organisations ?? []);
           setActiveOrg(data.activeOrganisation ?? null);
           setCapabilities(data.capabilities ?? null);
+
+          // Trigger sign-in confirmation email + login notification once per fresh sign-in session
+          try {
+            const signInKey = `commonly_signin_confirmed_${fbUser.uid}_${fbUser.metadata?.lastSignInTime || 'session'}`;
+            if (!fbUser.isAnonymous && fbUser.email && !sessionStorage.getItem(signInKey)) {
+              void authFetch('/api/security/auth/signin-confirm', { method: 'POST' })
+                .then((confirmRes) => {
+                  if (confirmRes.ok) {
+                    try {
+                      sessionStorage.setItem(signInKey, '1');
+                    } catch {
+                      // ignore storage errors
+                    }
+                  }
+                })
+                .catch(() => undefined);
+            }
+          } catch {
+            // sessionStorage may be blocked in strict privacy contexts
+          }
           return;
         } catch (err) {
           const normalized = err instanceof Error ? err : new Error('Workspace sync error.');
@@ -264,6 +285,10 @@ export function SecurityAuthProvider({ children }: { children: ReactNode }) {
       if (displayName.trim()) {
         await updateProfile(cred.user, { displayName: displayName.trim() });
         await cred.user.getIdToken(true);
+      }
+      // Send a built-in Firebase confirmation email immediately on new email sign-ups
+      if (!cred.user.emailVerified) {
+        void sendEmailVerification(cred.user).catch(() => undefined);
       }
       await loadProfile(cred.user);
     } catch (err) {

@@ -45,6 +45,16 @@ import {
   splitQuestionnaireText,
 } from '../services/security/questionnaireMatcher.ts';
 import {
+  getEmailProviderStatus,
+  isValidEmail,
+  isValidSlackWebhookUrl,
+  maskSlackWebhookUrl,
+  parseNotificationSettings,
+  sendEscalationAlertEmail,
+  sendSlackWebhookAlert,
+  sendTestAlertEmail,
+} from '../services/security/emailService.ts';
+import {
   isClosedFindingStatus,
   isOpenFindingStatus,
   parseSlaPolicy,
@@ -214,7 +224,7 @@ export function registerEnterpriseRoutes(router: Router): void {
         return;
       }
       const managerEmail = sanitizePlainText(req.body?.managerEmail, 160).toLowerCase();
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(managerEmail)) {
+      if (!isValidEmail(managerEmail)) {
         res.status(400).json({ error: 'Provide a valid manager email address to escalate.' });
         return;
       }
@@ -237,10 +247,60 @@ export function registerEnterpriseRoutes(router: Router): void {
         return;
       }
 
+      const [org] = await db
+        .select()
+        .from(organisations)
+        .where(eq(organisations.id, req.orgContext!.orgId))
+        .limit(1);
+      const notifSettings = parseNotificationSettings(org?.settingsJson);
+      const orgName = org?.name || req.orgContext!.orgName || 'Commonly Workspace';
+
+      let emailResult: { delivered: boolean; status: string; message: string } = {
+        delivered: false,
+        status: 'disabled',
+        message: 'Email alerts are turned off in Settings.',
+      };
+      if (notifSettings.emailEnabled && notifSettings.escalationEmails) {
+        emailResult = await sendEscalationAlertEmail({
+          to: managerEmail,
+          orgName,
+          findingCode: updated.findingCode,
+          findingTitle: updated.title,
+          severity: updated.severity,
+          escalatedBy: req.authContext!.email || req.authContext!.displayName,
+          note: note || undefined,
+        });
+      }
+
+      let slackResult: { delivered: boolean; status: string; message: string } = {
+        delivered: false,
+        status: 'not_configured',
+        message: 'No Slack webhook configured.',
+      };
+      if (notifSettings.slackWebhookUrl) {
+        slackResult = await sendSlackWebhookAlert({
+          webhookUrl: notifSettings.slackWebhookUrl,
+          title: `Escalated: ${updated.findingCode} — ${updated.title}`,
+          body: `Escalated to ${managerEmail} by ${req.authContext!.email}.${note ? ` Note: ${note}` : ''}`,
+          severity: updated.severity,
+        });
+      }
+
+      const deliveryParts: string[] = [];
+      if (emailResult.delivered) deliveryParts.push(`Email sent to ${managerEmail}`);
+      else if (emailResult.status === 'not_configured') deliveryParts.push('Email not configured on server yet');
+      else if (emailResult.status === 'failed') deliveryParts.push(`Email failed: ${emailResult.message}`);
+
+      if (slackResult.delivered) deliveryParts.push('Slack alert sent');
+      else if (slackResult.status === 'failed') deliveryParts.push(`Slack failed: ${slackResult.message}`);
+
+      const deliverySummary =
+        deliveryParts.length > 0 ? deliveryParts.join(' · ') : 'Logged in Notification Centre.';
+
       await db.insert(notifications).values({
         orgId: req.orgContext!.orgId,
         title: `Escalated: ${updated.findingCode} (${updated.severity.toUpperCase()})`,
-        body: `Escalated to ${managerEmail} by ${req.authContext!.email}.${note ? ` Note: ${note}` : ''} (Email/Slack delivery: Coming soon)`,
+        body: `Escalated to ${managerEmail} by ${req.authContext!.email}.${note ? ` Note: ${note}` : ''} (${deliverySummary})`,
         severity: updated.severity,
       });
 
@@ -251,59 +311,345 @@ export function registerEnterpriseRoutes(router: Router): void {
         action: 'finding.escalated',
         resourceType: 'security_finding',
         resourceId: findingId,
-        details: { managerEmail, note: note || undefined },
+        details: {
+          managerEmail,
+          note: note || undefined,
+          emailDelivered: emailResult.delivered,
+          slackDelivered: slackResult.delivered,
+        },
       });
 
       res.json({
         finding: updated,
-        deliveryNotice: 'Logged in notification centre. Email & Slack webhook delivery are Coming soon.',
+        emailResult,
+        slackResult,
+        deliveryNotice: deliverySummary,
       });
     }
   );
 
   router.get('/notifications', requireAuth, requireOrgMembership, async (req: AuthRequest, res) => {
-    const items = await db
-      .select()
-      .from(notifications)
-      .where(eq(notifications.orgId, req.orgContext!.orgId))
-      .orderBy(desc(notifications.createdAt))
-      .limit(30);
+    const [items, orgRows] = await Promise.all([
+      db
+        .select()
+        .from(notifications)
+        .where(eq(notifications.orgId, req.orgContext!.orgId))
+        .orderBy(desc(notifications.createdAt))
+        .limit(50),
+      db
+        .select({ settingsJson: organisations.settingsJson })
+        .from(organisations)
+        .where(eq(organisations.id, req.orgContext!.orgId))
+        .limit(1),
+    ]);
+
+    const emailStatus = getEmailProviderStatus();
+    const notifSettings = parseNotificationSettings(orgRows[0]?.settingsJson);
+
     res.json({
       notifications: items,
       unreadCount: items.filter((n) => !n.read).length,
-      stubs: {
-        email: { status: 'coming_soon', label: 'Email alerts (Coming soon)' },
-        slack: { status: 'coming_soon', label: 'Slack webhook alerts (Coming soon)' },
+      channels: {
+        email: {
+          configured: emailStatus.configured,
+          provider: emailStatus.provider,
+          label: emailStatus.label,
+          fromAddress: emailStatus.fromAddress,
+          enabled: notifSettings.emailEnabled,
+          setupHint: emailStatus.setupHint,
+        },
+        slack: {
+          configured: Boolean(notifSettings.slackWebhookUrl),
+          maskedWebhook: maskSlackWebhookUrl(notifSettings.slackWebhookUrl),
+        },
       },
     });
   });
 
   router.post(
-    '/notifications/test-stub',
+    '/notifications/:id/read',
+    requireAuth,
+    requireOrgMembership,
+    async (req: AuthRequest, res) => {
+      const notifId = parseIntId(req.params.id);
+      if (!notifId) {
+        res.status(400).json({ error: 'Invalid notification ID.' });
+        return;
+      }
+      const [updated] = await db
+        .update(notifications)
+        .set({ read: true })
+        .where(
+          and(eq(notifications.id, notifId), eq(notifications.orgId, req.orgContext!.orgId))
+        )
+        .returning();
+      if (!updated) {
+        res.status(404).json({ error: 'Notification not found.' });
+        return;
+      }
+      res.json({ ok: true, notification: updated });
+    }
+  );
+
+  router.delete(
+    '/notifications/:id',
+    requireAuth,
+    requireOrgMembership,
+    requireWriteAccess,
+    async (req: AuthRequest, res) => {
+      const notifId = parseIntId(req.params.id);
+      if (!notifId) {
+        res.status(400).json({ error: 'Invalid notification ID.' });
+        return;
+      }
+      const [deleted] = await db
+        .delete(notifications)
+        .where(
+          and(eq(notifications.id, notifId), eq(notifications.orgId, req.orgContext!.orgId))
+        )
+        .returning();
+      if (!deleted) {
+        res.status(404).json({ error: 'Notification not found.' });
+        return;
+      }
+      res.json({ ok: true });
+    }
+  );
+
+  router.post(
+    '/notifications/clear-read',
+    requireAuth,
+    requireOrgMembership,
+    requireWriteAccess,
+    async (req: AuthRequest, res) => {
+      await db
+        .delete(notifications)
+        .where(and(eq(notifications.orgId, req.orgContext!.orgId), eq(notifications.read, true)));
+      res.json({ ok: true });
+    }
+  );
+
+  router.get(
+    '/notifications/settings',
+    requireAuth,
+    requireOrgMembership,
+    async (req: AuthRequest, res) => {
+      const [org] = await db
+        .select({ settingsJson: organisations.settingsJson })
+        .from(organisations)
+        .where(eq(organisations.id, req.orgContext!.orgId))
+        .limit(1);
+      const settings = parseNotificationSettings(org?.settingsJson);
+      const emailStatus = getEmailProviderStatus();
+      res.json({
+        settings: {
+          emailEnabled: settings.emailEnabled,
+          signInEmails: settings.signInEmails,
+          escalationEmails: settings.escalationEmails,
+          scanAlertEmails: settings.scanAlertEmails,
+          alertSeverityThreshold: settings.alertSeverityThreshold,
+          recipientEmail: settings.recipientEmail,
+          slackConfigured: Boolean(settings.slackWebhookUrl),
+          slackWebhookMasked: maskSlackWebhookUrl(settings.slackWebhookUrl),
+        },
+        emailProvider: emailStatus,
+      });
+    }
+  );
+
+  router.patch(
+    '/notifications/settings',
     requireAuth,
     requireOrgMembership,
     requireSecurityLeadOrAdmin,
     async (req: AuthRequest, res) => {
-      const channel = req.body?.channel === 'slack' ? 'slack' : 'email';
+      const [org] = await db
+        .select()
+        .from(organisations)
+        .where(eq(organisations.id, req.orgContext!.orgId))
+        .limit(1);
+      if (!org) {
+        res.status(404).json({ error: 'Organisation not found.' });
+        return;
+      }
+
+      let rawSettings: Record<string, unknown> = {};
+      try {
+        rawSettings = JSON.parse(org.settingsJson || '{}');
+      } catch {
+        rawSettings = {};
+      }
+      const prev = parseNotificationSettings(org.settingsJson);
+
+      const rawRecipient =
+        typeof req.body?.recipientEmail === 'string'
+          ? req.body.recipientEmail.trim().toLowerCase()
+          : prev.recipientEmail;
+      if (rawRecipient && !isValidEmail(rawRecipient)) {
+        res.status(400).json({ error: 'Enter a valid alert recipient email address.' });
+        return;
+      }
+
+      let nextSlackWebhook = prev.slackWebhookUrl;
+      if (req.body?.clearSlackWebhook === true) {
+        nextSlackWebhook = '';
+      } else if (typeof req.body?.slackWebhookUrl === 'string' && req.body.slackWebhookUrl.trim()) {
+        const candidate = req.body.slackWebhookUrl.trim();
+        if (!isValidSlackWebhookUrl(candidate)) {
+          res.status(400).json({
+            error: 'Slack webhook URL must start with https://hooks.slack.com/services/.',
+          });
+          return;
+        }
+        nextSlackWebhook = candidate;
+      }
+
+      const rawThreshold = req.body?.alertSeverityThreshold;
+      const alertSeverityThreshold =
+        rawThreshold === 'critical' ||
+        rawThreshold === 'high' ||
+        rawThreshold === 'medium' ||
+        rawThreshold === 'low'
+          ? rawThreshold
+          : prev.alertSeverityThreshold;
+
+      const nextNotifications = {
+        emailEnabled:
+          typeof req.body?.emailEnabled === 'boolean' ? req.body.emailEnabled : prev.emailEnabled,
+        signInEmails:
+          typeof req.body?.signInEmails === 'boolean' ? req.body.signInEmails : prev.signInEmails,
+        escalationEmails:
+          typeof req.body?.escalationEmails === 'boolean'
+            ? req.body.escalationEmails
+            : prev.escalationEmails,
+        scanAlertEmails:
+          typeof req.body?.scanAlertEmails === 'boolean'
+            ? req.body.scanAlertEmails
+            : prev.scanAlertEmails,
+        alertSeverityThreshold,
+        recipientEmail: rawRecipient,
+        slackWebhookUrl: nextSlackWebhook,
+      };
+
+      rawSettings.notifications = nextNotifications;
+      await db
+        .update(organisations)
+        .set({ settingsJson: JSON.stringify(rawSettings), updatedAt: new Date() })
+        .where(eq(organisations.id, org.id));
+
       await logAuditEvent({
-        orgId: req.orgContext!.orgId,
+        orgId: org.id,
         actorUserId: req.authContext!.userId,
         actorEmail: req.authContext!.email,
-        action: `notification_stub.previewed_${channel}`,
+        action: 'notification_settings.updated',
         resourceType: 'organisation',
-        resourceId: req.orgContext!.orgId,
-        details: { channel, delivered: false },
+        resourceId: org.id,
+        details: {
+          emailEnabled: nextNotifications.emailEnabled,
+          signInEmails: nextNotifications.signInEmails,
+          escalationEmails: nextNotifications.escalationEmails,
+          scanAlertEmails: nextNotifications.scanAlertEmails,
+          alertSeverityThreshold: nextNotifications.alertSeverityThreshold,
+          slackConfigured: Boolean(nextNotifications.slackWebhookUrl),
+        },
       });
+
       res.json({
-        ok: true,
-        delivered: false,
-        status: 'coming_soon',
-        message:
-          channel === 'slack'
-            ? 'Slack webhook delivery is Coming soon. No external message was sent.'
-            : 'Email delivery is Coming soon. No external email was sent.',
+        settings: {
+          emailEnabled: nextNotifications.emailEnabled,
+          signInEmails: nextNotifications.signInEmails,
+          escalationEmails: nextNotifications.escalationEmails,
+          scanAlertEmails: nextNotifications.scanAlertEmails,
+          alertSeverityThreshold: nextNotifications.alertSeverityThreshold,
+          recipientEmail: nextNotifications.recipientEmail,
+          slackConfigured: Boolean(nextNotifications.slackWebhookUrl),
+          slackWebhookMasked: maskSlackWebhookUrl(nextNotifications.slackWebhookUrl),
+        },
+        emailProvider: getEmailProviderStatus(),
       });
     }
+  );
+
+  const handleTestNotification = async (req: AuthRequest, res: import('express').Response) => {
+    const channel = req.body?.channel === 'slack' ? 'slack' : 'email';
+    const [org] = await db
+      .select()
+      .from(organisations)
+      .where(eq(organisations.id, req.orgContext!.orgId))
+      .limit(1);
+    const settings = parseNotificationSettings(org?.settingsJson);
+    const orgName = org?.name || req.orgContext!.orgName || 'Commonly Workspace';
+
+    if (channel === 'slack') {
+      const result = await sendSlackWebhookAlert({
+        webhookUrl: settings.slackWebhookUrl,
+        title: `Test alert from ${orgName}`,
+        body: `Triggered by ${req.authContext!.email} to verify Slack notifications.`,
+        severity: 'info',
+      });
+      await db.insert(notifications).values({
+        orgId: req.orgContext!.orgId,
+        title: 'Slack test alert',
+        body: result.message,
+        severity: result.delivered ? 'info' : 'medium',
+      });
+      res.json({ ok: result.delivered, ...result });
+      return;
+    }
+
+    const to =
+      (typeof req.body?.recipientEmail === 'string' && isValidEmail(req.body.recipientEmail)
+        ? req.body.recipientEmail.trim().toLowerCase()
+        : '') ||
+      settings.recipientEmail ||
+      req.authContext!.email;
+
+    if (!to || !isValidEmail(to)) {
+      res.status(400).json({ error: 'No valid recipient email found for this account.' });
+      return;
+    }
+
+    const result = await sendTestAlertEmail({
+      to,
+      orgName,
+      triggeredBy: req.authContext!.email || req.authContext!.displayName,
+    });
+
+    await db.insert(notifications).values({
+      orgId: req.orgContext!.orgId,
+      title: result.delivered ? 'Test email sent' : 'Test email not sent',
+      body: result.message,
+      severity: result.delivered ? 'info' : 'medium',
+    });
+
+    await logAuditEvent({
+      orgId: req.orgContext!.orgId,
+      actorUserId: req.authContext!.userId,
+      actorEmail: req.authContext!.email,
+      action: 'notification.test_email',
+      resourceType: 'organisation',
+      resourceId: req.orgContext!.orgId,
+      details: { delivered: result.delivered, status: result.status, provider: result.provider },
+    });
+
+    res.json({ ok: result.delivered, ...result });
+  };
+
+  router.post(
+    '/notifications/test',
+    requireAuth,
+    requireOrgMembership,
+    requireWriteAccess,
+    handleTestNotification
+  );
+
+  // Backwards-compatible alias for any older clients
+  router.post(
+    '/notifications/test-stub',
+    requireAuth,
+    requireOrgMembership,
+    requireSecurityLeadOrAdmin,
+    handleTestNotification
   );
 
   // ─── PHASE 3: Remediation Playbooks & Jira/GitHub Ticket Stub ─────────────────

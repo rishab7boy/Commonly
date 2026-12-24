@@ -17,6 +17,7 @@ import { ProfileSetupPage } from './pages/ProfileSetupPage';
 import { ResultsPage } from './pages/ResultsPage';
 import { ToolsPage } from './pages/ToolsPage';
 import { WorkspacePage } from './pages/WorkspacePage';
+import { LetterPage } from './pages/LetterPage';
 import { PosterPage } from './pages/PosterPage';
 import { TrustPage } from './pages/TrustPage';
 import { AiAssistantPage } from './pages/security/AiAssistantPage';
@@ -57,6 +58,7 @@ const STATIC_ROUTES = new Set<string>([
   '/contact',
   '/trust',
   '/poster',
+  '/letter',
   '/auth',
   '/profile-setup',
   '/profile',
@@ -477,6 +479,7 @@ function AppInner() {
         {route === '/contact' && <ContactPage />}
         {route === '/trust' && <TrustPage onNavigate={(r) => navigate(r)} />}
         {route === '/poster' && <PosterPage onNavigate={(r) => navigate(r)} />}
+        {route === '/letter' && <LetterPage onNavigate={(r) => navigate(r)} />}
       </Layout>
 
       <CommandPalette

@@ -5,6 +5,10 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
 import { createGitHubWebhookRouter, createSecurityApiRouter } from './src/routes/securityRoutes.ts';
+import {
+  generateLetterDocxBuffer,
+  generateLetterPdfBytes,
+} from './src/lib/letterContent.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -748,6 +752,60 @@ async function createServer() {
     res.setHeader('Content-Type', format === 'png' ? 'image/png' : 'image/jpeg');
     res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
     res.sendFile(target);
+  });
+
+  // Direct attachment downloads for official Commonly founder letter (1-page PDF / DOCX)
+  let cachedLogoBytes: Buffer | undefined;
+  const getLetterLogoBytes = (): Buffer | undefined => {
+    if (cachedLogoBytes) return cachedLogoBytes;
+    const candidates = [
+      path.resolve(__dirname, 'public', 'commonly-logo-mark.png'),
+      path.resolve(__dirname, 'dist', 'commonly-logo-mark.png'),
+    ];
+    const target = candidates.find((p) => fs.existsSync(p));
+    if (target) {
+      cachedLogoBytes = fs.readFileSync(target);
+    }
+    return cachedLogoBytes;
+  };
+
+  app.get('/api/letter/pdf', async (req, res) => {
+    try {
+      const pdfBytes = await generateLetterPdfBytes({
+        founderName: typeof req.query.founder === 'string' ? req.query.founder : undefined,
+        recipient: typeof req.query.to === 'string' ? req.query.to : undefined,
+        salutation: typeof req.query.opening === 'string' ? req.query.opening : undefined,
+        logoBytes: getLetterLogoBytes(),
+      });
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', 'attachment; filename="commonly-official-letter.pdf"');
+      res.setHeader('Cache-Control', 'no-store');
+      res.send(Buffer.from(pdfBytes));
+    } catch (err) {
+      console.error('Letter PDF generation error:', err);
+      res.status(500).json({ error: 'Could not generate PDF letter.' });
+    }
+  });
+
+  app.get('/api/letter/docx', async (req, res) => {
+    try {
+      const buffer = await generateLetterDocxBuffer({
+        founderName: typeof req.query.founder === 'string' ? req.query.founder : undefined,
+        recipient: typeof req.query.to === 'string' ? req.query.to : undefined,
+        salutation: typeof req.query.opening === 'string' ? req.query.opening : undefined,
+        logoBytes: getLetterLogoBytes(),
+      });
+      res.setHeader(
+        'Content-Type',
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+      );
+      res.setHeader('Content-Disposition', 'attachment; filename="commonly-official-letter.docx"');
+      res.setHeader('Cache-Control', 'no-store');
+      res.send(buffer);
+    } catch (err) {
+      console.error('Letter DOCX generation error:', err);
+      res.status(500).json({ error: 'Could not generate DOCX letter.' });
+    }
   });
 
   // Strict CORS allowlist for cross-origin frontend requests (e.g. Vercel -> Cloud Run).
@@ -1630,6 +1688,7 @@ Return up to 2 short, practical follow-up questions only if helpful to pre-fill 
     '/everyday-help',
     '/intro',
     '/poster',
+    '/letter',
     '/trust',
     '/auth',
   ]);
@@ -1689,6 +1748,7 @@ Return up to 2 short, practical follow-up questions only if helpful to pre-fill 
       const quickNavs: Array<{ re: RegExp; route: string; label: string }> = [
         { re: /^(open|go to|show|take me to)\s+(the\s+)?trust\s*center$/, route: '/trust', label: 'Trust Center' },
         { re: /^(open|go to|show|take me to)\s+(the\s+)?(day\s*1\s*)?poster$/, route: '/poster', label: 'Day 1 Poster' },
+        { re: /^(open|go to|show|take me to)\s+(the\s+)?(founder\s+)?letter$/, route: '/letter', label: 'Founder Letter' },
         { re: /^(open|go to|show|take me to)\s+(the\s+)?workspace$/, route: '/workspace', label: 'Document Workspace' },
         { re: /^(open|go to|show|take me to)\s+(the\s+)?forms?$/, route: '/forms', label: 'Forms' },
         { re: /^(open|go to|show|take me to)\s+(the\s+)?calculators?$/, route: '/calculators', label: 'Calculators' },

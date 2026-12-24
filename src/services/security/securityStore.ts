@@ -40,6 +40,12 @@ import {
 import { getGitHubAppConfig, getGitHubInstallationToken, listInstallationRepositories } from './githubService.ts';
 import { runLiveGitHubAndOsvScan, type LiveScanResult } from './liveRepoScanner.ts';
 import { redactSecrets, sanitizePlainText } from './secretRedactor.ts';
+import {
+  meetsSeverityThreshold,
+  parseNotificationSettings,
+  sendScanAlertEmail,
+  sendSlackWebhookAlert,
+} from './emailService.ts';
 
 function slugify(name: string): string {
   const base = name
@@ -694,6 +700,56 @@ export async function triggerRealOrImportedScan(params: {
       resourceId: repo.id,
       details: { repo: repo.fullName, scanJobId: job.id, ...summary },
     });
+
+    // Notify workspace Notification Centre + optional Email/Slack alert (non-blocking)
+    try {
+      const [org] = await db
+        .select({ name: organisations.name, settingsJson: organisations.settingsJson })
+        .from(organisations)
+        .where(eq(organisations.id, params.orgId))
+        .limit(1);
+      const notifSettings = parseNotificationSettings(org?.settingsJson);
+      const criticalCount = findings.filter((f) => f.severity === 'critical').length;
+      const highCount = findings.filter((f) => f.severity === 'high').length;
+      const mediumCount = findings.filter((f) => f.severity === 'medium').length;
+      const highestSev =
+        criticalCount > 0 ? 'critical' : highCount > 0 ? 'high' : mediumCount > 0 ? 'medium' : 'info';
+
+      await db.insert(notifications).values({
+        orgId: params.orgId,
+        title: `Scan finished: ${repo.fullName}`,
+        body: `${findings.length} finding(s) checked (${criticalCount} critical, ${highCount} high, ${mediumCount} medium).`,
+        severity: highestSev,
+      });
+
+      if (
+        findings.length > 0 &&
+        meetsSeverityThreshold(highestSev, notifSettings.alertSeverityThreshold)
+      ) {
+        const orgName = org?.name || 'Commonly Workspace';
+        const recipient = notifSettings.recipientEmail || params.userEmail;
+        if (notifSettings.emailEnabled && notifSettings.scanAlertEmails && recipient) {
+          void sendScanAlertEmail({
+            to: recipient,
+            orgName,
+            repoFullName: repo.fullName,
+            criticalCount,
+            highCount,
+            totalFindings: findings.length,
+          }).catch(() => undefined);
+        }
+        if (notifSettings.slackWebhookUrl) {
+          void sendSlackWebhookAlert({
+            webhookUrl: notifSettings.slackWebhookUrl,
+            title: `Scan alert: ${repo.fullName}`,
+            body: `${criticalCount} critical, ${highCount} high, ${findings.length} total findings detected.`,
+            severity: highestSev,
+          }).catch(() => undefined);
+        }
+      }
+    } catch {
+      // Never fail a completed scan because of notification delivery
+    }
 
     return completedJob;
   } catch (err) {

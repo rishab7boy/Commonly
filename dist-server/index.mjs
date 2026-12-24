@@ -1094,6 +1094,506 @@ function splitQuestionnaireText(raw) {
   return raw.split(/\r?\n+/).map((line) => line.replace(/^\s*(?:Q?\d+[.)\-:]|\-|\*)\s*/i, "").trim()).filter((line) => line.length >= 6).slice(0, 100);
 }
 
+// src/services/security/emailService.ts
+import nodemailer from "nodemailer";
+
+// src/services/security/secretRedactor.ts
+var SECRET_PATTERNS = [
+  {
+    name: "PEM Private Key",
+    regex: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
+    replacement: "[REDACTED_PRIVATE_KEY]"
+  },
+  {
+    name: "AWS Access Key",
+    regex: /\b(AKIA|ASIA)[0-9A-Z]{16}\b/g,
+    replacement: "[REDACTED_AWS_KEY]"
+  },
+  {
+    name: "GitHub Token",
+    regex: /\b(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_]{20,255}\b/g,
+    replacement: "[REDACTED_GITHUB_TOKEN]"
+  },
+  {
+    name: "Google API Key",
+    regex: /\bAIza[0-9A-Za-z\-_]{28,45}\b/g,
+    replacement: "[REDACTED_GOOGLE_KEY]"
+  },
+  {
+    name: "Stripe Secret Key",
+    regex: /\b(sk|rk)_(live|test)_[0-9A-Za-z]{16,99}\b/g,
+    replacement: "[REDACTED_STRIPE_KEY]"
+  },
+  {
+    name: "Slack Token",
+    regex: /\bxox[baprs]-[0-9A-Za-z\-]{10,120}\b/g,
+    replacement: "[REDACTED_SLACK_TOKEN]"
+  },
+  {
+    name: "JWT Token",
+    regex: /\beyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\b/g,
+    replacement: "[REDACTED_JWT]"
+  },
+  {
+    name: "Database Connection URI Password",
+    regex: /\b(postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|amqp):\/\/([^:\s]+):([^@\s]+)@/gi,
+    replacement: "$1://$2:[REDACTED]@"
+  },
+  {
+    name: "Bearer Header",
+    regex: /\b(Bearer\s+)[A-Za-z0-9\-._~+/]+=*/gi,
+    replacement: "$1[REDACTED_TOKEN]"
+  },
+  {
+    name: "Key-Value Secret Assignment",
+    regex: /\b(password|passwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|private[_-]?key|client[_-]?secret|webhook[_-]?secret)\b(\s*[:=]\s*["']?)([^\s"'\n,;]{4,})(["']?)/gi,
+    replacement: "$1$2[REDACTED]$4"
+  }
+];
+function redactSecrets(input, maxLength = 2400) {
+  if (!input) return "";
+  let result = input.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "");
+  for (const rule of SECRET_PATTERNS) {
+    result = result.replace(rule.regex, rule.replacement);
+  }
+  return result.trim().slice(0, maxLength);
+}
+function maskSecretSample(raw) {
+  const cleaned = (raw || "").trim();
+  if (!cleaned) return "[REDACTED]";
+  if (cleaned.length <= 8) return "[REDACTED]";
+  return `${cleaned.slice(0, 4)}****${cleaned.slice(-2)} [REDACTED]`;
+}
+function sanitizePlainText(input, maxLength = 500) {
+  if (typeof input !== "string") return "";
+  return input.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "").trim().slice(0, maxLength);
+}
+
+// src/services/security/emailService.ts
+var DEFAULT_NOTIFICATION_SETTINGS = {
+  emailEnabled: true,
+  signInEmails: true,
+  escalationEmails: true,
+  scanAlertEmails: true,
+  alertSeverityThreshold: "high",
+  recipientEmail: "",
+  slackWebhookUrl: ""
+};
+var SEVERITY_ORDER = {
+  critical: 4,
+  high: 3,
+  medium: 2,
+  low: 1,
+  info: 0
+};
+function stripHeaderBreaks(value) {
+  return value.replace(/[\r\n]+/g, " ").trim();
+}
+function escapeHtml(raw) {
+  return String(raw ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+function isValidEmail(email) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) && email.trim().length <= 160;
+}
+function isValidSlackWebhookUrl(raw) {
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "https:" && parsed.hostname === "hooks.slack.com" && parsed.pathname.startsWith("/services/");
+  } catch {
+    return false;
+  }
+}
+function maskSlackWebhookUrl(raw) {
+  if (!raw || !isValidSlackWebhookUrl(raw)) return "";
+  try {
+    const parsed = new URL(raw);
+    const parts = parsed.pathname.split("/").filter(Boolean);
+    const last = parts[parts.length - 1] || "";
+    const tail = last.length > 4 ? last.slice(-4) : "\u2022\u2022\u2022\u2022";
+    return `https://hooks.slack.com/services/\u2022\u2022\u2022\u2022/\u2022\u2022\u2022\u2022/${tail}`;
+  } catch {
+    return "https://hooks.slack.com/services/\u2022\u2022\u2022\u2022";
+  }
+}
+function parseNotificationSettings(settingsJson) {
+  if (!settingsJson) return { ...DEFAULT_NOTIFICATION_SETTINGS };
+  try {
+    const parsed = JSON.parse(settingsJson);
+    const n = parsed?.notifications;
+    if (!n || typeof n !== "object") return { ...DEFAULT_NOTIFICATION_SETTINGS };
+    const threshold = n.alertSeverityThreshold === "critical" || n.alertSeverityThreshold === "high" || n.alertSeverityThreshold === "medium" || n.alertSeverityThreshold === "low" ? n.alertSeverityThreshold : "high";
+    const recipientEmail = typeof n.recipientEmail === "string" && isValidEmail(n.recipientEmail) ? n.recipientEmail.trim().toLowerCase() : "";
+    const slackWebhookUrl = typeof n.slackWebhookUrl === "string" && isValidSlackWebhookUrl(n.slackWebhookUrl) ? n.slackWebhookUrl.trim() : "";
+    return {
+      emailEnabled: n.emailEnabled !== false,
+      signInEmails: n.signInEmails !== false,
+      escalationEmails: n.escalationEmails !== false,
+      scanAlertEmails: n.scanAlertEmails !== false,
+      alertSeverityThreshold: threshold,
+      recipientEmail,
+      slackWebhookUrl
+    };
+  } catch {
+    return { ...DEFAULT_NOTIFICATION_SETTINGS };
+  }
+}
+function meetsSeverityThreshold(severity, threshold) {
+  return (SEVERITY_ORDER[severity.toLowerCase()] ?? 0) >= (SEVERITY_ORDER[threshold] ?? 3);
+}
+function getEmailProviderStatus() {
+  const resendKey = process.env.RESEND_API_KEY?.trim();
+  const smtpHost = process.env.SMTP_HOST?.trim();
+  const smtpUser = process.env.SMTP_USER?.trim();
+  const smtpPass = process.env.SMTP_PASS?.trim();
+  const configuredFrom = process.env.EMAIL_FROM?.trim();
+  if (resendKey) {
+    return {
+      configured: true,
+      provider: "resend",
+      label: "Resend API",
+      fromAddress: configuredFrom || "Commonly <onboarding@resend.dev>",
+      setupHint: null
+    };
+  }
+  if (smtpHost && smtpUser && smtpPass) {
+    return {
+      configured: true,
+      provider: "smtp",
+      label: `SMTP (${smtpHost})`,
+      fromAddress: configuredFrom || smtpUser,
+      setupHint: null
+    };
+  }
+  return {
+    configured: false,
+    provider: "none",
+    label: "Not configured",
+    fromAddress: null,
+    setupHint: "Add RESEND_API_KEY (recommended) or SMTP_HOST, SMTP_USER, and SMTP_PASS (plus optional EMAIL_FROM) to your server environment secrets to send real emails."
+  };
+}
+function buildBrandedHtml(params) {
+  const safeRows = (params.rows ?? []).map(
+    (row) => `
+      <tr>
+        <td style="padding:8px 0;border-bottom:1px solid #e5e5e5;color:#525252;font-size:13px;width:36%;">${escapeHtml(row.label)}</td>
+        <td style="padding:8px 0;border-bottom:1px solid #e5e5e5;color:#0a0a0a;font-size:13px;font-weight:600;">${escapeHtml(row.value)}</td>
+      </tr>`
+  ).join("");
+  const safeUrl = params.ctaUrl && /^https?:\/\//i.test(params.ctaUrl) ? escapeHtml(params.ctaUrl) : "";
+  return `<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8" /><title>${escapeHtml(params.heading)}</title></head>
+<body style="margin:0;padding:24px;background-color:#f7f5f0;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0a0a0a;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e5e5e5;border-radius:16px;overflow:hidden;">
+    <tr>
+      <td style="height:4px;background:#2563eb;"></td>
+    </tr>
+    <tr>
+      <td style="padding:28px 28px 12px 28px;">
+        <p style="margin:0;font-size:11px;font-weight:700;letter-spacing:0.1em;text-transform:uppercase;color:#2563eb;">${escapeHtml(params.eyebrow)}</p>
+        <h1 style="margin:8px 0 0 0;font-size:22px;line-height:1.25;font-weight:700;color:#0a0a0a;">${escapeHtml(params.heading)}</h1>
+        <p style="margin:12px 0 0 0;font-size:14px;line-height:1.55;color:#404040;">${escapeHtml(params.intro)}</p>
+      </td>
+    </tr>
+    ${safeRows ? `<tr><td style="padding:8px 28px 16px 28px;"><table role="presentation" width="100%" cellspacing="0" cellpadding="0">${safeRows}</table></td></tr>` : ""}
+    ${safeUrl && params.ctaLabel ? `<tr><td style="padding:8px 28px 24px 28px;"><a href="${safeUrl}" style="display:inline-block;background:#0a0a0a;color:#ffffff;text-decoration:none;font-size:13px;font-weight:600;padding:11px 20px;border-radius:10px;">${escapeHtml(params.ctaLabel)}</a></td></tr>` : ""}
+    <tr>
+      <td style="padding:16px 28px 24px 28px;border-top:1px solid #f0f0f0;font-size:12px;line-height:1.5;color:#737373;">
+        ${escapeHtml(params.footerNote || "Sent by Commonly \xB7 If you did not expect this email, please review your workspace settings.")}
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+}
+function getAppBaseUrl() {
+  const raw = process.env.APP_URL?.trim();
+  if (raw && /^https?:\/\//i.test(raw)) {
+    return raw.replace(/\/+$/, "");
+  }
+  return "https://commonly.site";
+}
+async function sendEmailMessage(params) {
+  const to = stripHeaderBreaks(params.to).toLowerCase();
+  if (!isValidEmail(to)) {
+    return {
+      delivered: false,
+      provider: "none",
+      status: "failed",
+      message: "Invalid recipient email address."
+    };
+  }
+  const subject = stripHeaderBreaks(redactSecrets(sanitizePlainText(params.subject, 160)));
+  const status = getEmailProviderStatus();
+  if (!status.configured) {
+    return {
+      delivered: false,
+      provider: "none",
+      status: "not_configured",
+      message: "Email provider is not configured on the server yet. Add RESEND_API_KEY or SMTP_HOST/SMTP_USER/SMTP_PASS to enable real email delivery."
+    };
+  }
+  if (status.provider === "resend") {
+    const apiKey = process.env.RESEND_API_KEY.trim();
+    const from2 = stripHeaderBreaks(status.fromAddress || "Commonly <onboarding@resend.dev>");
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 1e4);
+    try {
+      const res = await fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          from: from2,
+          to: [to],
+          subject,
+          text: redactSecrets(params.text),
+          html: params.html
+        }),
+        signal: controller.signal
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        return {
+          delivered: false,
+          provider: "resend",
+          status: "failed",
+          message: sanitizePlainText(json.message || `Resend returned HTTP ${res.status}.`, 240)
+        };
+      }
+      return {
+        delivered: true,
+        provider: "resend",
+        status: "sent",
+        message: `Email sent to ${to} via Resend.`,
+        messageId: json.id
+      };
+    } catch (err) {
+      return {
+        delivered: false,
+        provider: "resend",
+        status: "failed",
+        message: sanitizePlainText(err instanceof Error ? err.message : "Resend request failed.", 240)
+      };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  const host = process.env.SMTP_HOST.trim();
+  const port = Number(process.env.SMTP_PORT || 587);
+  const secure = process.env.SMTP_SECURE === "true" || port === 465;
+  const user = process.env.SMTP_USER.trim();
+  const pass = process.env.SMTP_PASS.trim();
+  const from = stripHeaderBreaks(status.fromAddress || user);
+  try {
+    const transporter = nodemailer.createTransport({
+      host,
+      port: Number.isFinite(port) && port > 0 ? port : 587,
+      secure,
+      auth: { user, pass },
+      connectionTimeout: 1e4,
+      greetingTimeout: 1e4,
+      socketTimeout: 12e3
+    });
+    const info = await transporter.sendMail({
+      from,
+      to,
+      subject,
+      text: redactSecrets(params.text),
+      html: params.html
+    });
+    return {
+      delivered: true,
+      provider: "smtp",
+      status: "sent",
+      message: `Email sent to ${to} via SMTP.`,
+      messageId: info.messageId
+    };
+  } catch (err) {
+    return {
+      delivered: false,
+      provider: "smtp",
+      status: "failed",
+      message: sanitizePlainText(
+        redactSecrets(err instanceof Error ? err.message : "SMTP delivery failed."),
+        240
+      )
+    };
+  }
+}
+async function sendSlackWebhookAlert(params) {
+  if (!params.webhookUrl) {
+    return {
+      delivered: false,
+      status: "not_configured",
+      message: "No Slack Incoming Webhook URL is saved for this workspace."
+    };
+  }
+  if (!isValidSlackWebhookUrl(params.webhookUrl)) {
+    return {
+      delivered: false,
+      status: "failed",
+      message: "Slack webhook URL must start with https://hooks.slack.com/services/."
+    };
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8e3);
+  try {
+    const safeTitle = redactSecrets(sanitizePlainText(params.title, 180));
+    const safeBody = redactSecrets(sanitizePlainText(params.body, 800));
+    const sev = (params.severity || "info").toUpperCase();
+    const res = await fetch(params.webhookUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        text: `[${sev}] ${safeTitle}
+${safeBody}`
+      }),
+      signal: controller.signal
+    });
+    if (!res.ok) {
+      return {
+        delivered: false,
+        status: "failed",
+        message: `Slack webhook returned HTTP ${res.status}.`
+      };
+    }
+    return {
+      delivered: true,
+      status: "sent",
+      message: "Slack alert delivered."
+    };
+  } catch (err) {
+    return {
+      delivered: false,
+      status: "failed",
+      message: sanitizePlainText(err instanceof Error ? err.message : "Slack request failed.", 200)
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+async function sendSignInConfirmationEmail(params) {
+  const baseUrl = getAppBaseUrl();
+  const rows = [
+    { label: "Account", value: params.to },
+    { label: "Method", value: params.providerLabel },
+    { label: "Time (UTC)", value: params.signedInAt },
+    ...params.workspaceName ? [{ label: "Workspace", value: params.workspaceName }] : []
+  ];
+  const text2 = [
+    `Hi ${params.displayName || "there"},`,
+    "",
+    "We noticed a new sign-in to your Commonly account.",
+    ...rows.map((r) => `- ${r.label}: ${r.value}`),
+    "",
+    `Open workspace: ${baseUrl}/security`,
+    "",
+    "If this wasn't you, sign out of all sessions and update your password immediately."
+  ].join("\n");
+  const html = buildBrandedHtml({
+    eyebrow: "Sign-In Confirmation",
+    heading: "You signed in to Commonly",
+    intro: `Hi ${params.displayName || "there"}, this is a quick confirmation that your Commonly account was just signed in.`,
+    rows,
+    ctaLabel: "Open Commonly Workspace",
+    ctaUrl: `${baseUrl}/security`,
+    footerNote: "If this wasn't you, please change your password right away and review your connected sign-in providers."
+  });
+  return sendEmailMessage({
+    to: params.to,
+    subject: "Sign-in confirmation for your Commonly account",
+    text: text2,
+    html
+  });
+}
+async function sendEscalationAlertEmail(params) {
+  const baseUrl = getAppBaseUrl();
+  const rows = [
+    { label: "Workspace", value: params.orgName },
+    { label: "Finding", value: `${params.findingCode} \u2014 ${params.findingTitle}` },
+    { label: "Severity", value: params.severity.toUpperCase() },
+    { label: "Escalated by", value: params.escalatedBy },
+    ...params.note ? [{ label: "Note", value: params.note }] : []
+  ];
+  const text2 = [
+    `Security Escalation in ${params.orgName}`,
+    ...rows.map((r) => `- ${r.label}: ${r.value}`),
+    "",
+    `Review in Risk Inbox: ${baseUrl}/security/findings`
+  ].join("\n");
+  const html = buildBrandedHtml({
+    eyebrow: `${params.severity.toUpperCase()} Escalation`,
+    heading: `${params.findingCode} needs attention`,
+    intro: `A security finding in ${params.orgName} has been escalated to you by ${params.escalatedBy}.`,
+    rows,
+    ctaLabel: "Open Risk Inbox",
+    ctaUrl: `${baseUrl}/security/findings`
+  });
+  return sendEmailMessage({
+    to: params.to,
+    subject: `[${params.severity.toUpperCase()}] Escalated: ${params.findingCode} in ${params.orgName}`,
+    text: text2,
+    html
+  });
+}
+async function sendScanAlertEmail(params) {
+  const baseUrl = getAppBaseUrl();
+  const rows = [
+    { label: "Repository", value: params.repoFullName },
+    { label: "Critical findings", value: String(params.criticalCount) },
+    { label: "High findings", value: String(params.highCount) },
+    { label: "Total open items", value: String(params.totalFindings) }
+  ];
+  const text2 = [
+    `Live scan alert for ${params.repoFullName} (${params.orgName})`,
+    ...rows.map((r) => `- ${r.label}: ${r.value}`),
+    "",
+    `Review findings: ${baseUrl}/security/findings`
+  ].join("\n");
+  const html = buildBrandedHtml({
+    eyebrow: "Live Scan Alert",
+    heading: `Action needed on ${params.repoFullName}`,
+    intro: `A live scan in ${params.orgName} detected findings above your alert threshold.`,
+    rows,
+    ctaLabel: "Review Findings",
+    ctaUrl: `${baseUrl}/security/findings`
+  });
+  return sendEmailMessage({
+    to: params.to,
+    subject: `[Commonly Alert] ${params.criticalCount} Critical, ${params.highCount} High in ${params.repoFullName}`,
+    text: text2,
+    html
+  });
+}
+async function sendTestAlertEmail(params) {
+  const baseUrl = getAppBaseUrl();
+  const text2 = `This is a test alert from ${params.orgName} on Commonly, triggered by ${params.triggeredBy}. Your email alerts are working properly.`;
+  const html = buildBrandedHtml({
+    eyebrow: "Test Email Alert",
+    heading: "Your email alerts are working",
+    intro: `This test alert confirms outbound email delivery is connected for ${params.orgName}.`,
+    rows: [
+      { label: "Workspace", value: params.orgName },
+      { label: "Triggered by", value: params.triggeredBy },
+      { label: "Sent at (UTC)", value: (/* @__PURE__ */ new Date()).toISOString().replace("T", " ").slice(0, 19) }
+    ],
+    ctaLabel: "Open Notification Settings",
+    ctaUrl: `${baseUrl}/security/settings`
+  });
+  return sendEmailMessage({
+    to: params.to,
+    subject: `[Commonly] Test email alert for ${params.orgName}`,
+    text: text2,
+    html
+  });
+}
+
 // src/services/security/riskEngine.ts
 var DEFAULT_SLA_POLICY = {
   critical: 7,
@@ -1296,80 +1796,6 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-
-// src/services/security/secretRedactor.ts
-var SECRET_PATTERNS = [
-  {
-    name: "PEM Private Key",
-    regex: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
-    replacement: "[REDACTED_PRIVATE_KEY]"
-  },
-  {
-    name: "AWS Access Key",
-    regex: /\b(AKIA|ASIA)[0-9A-Z]{16}\b/g,
-    replacement: "[REDACTED_AWS_KEY]"
-  },
-  {
-    name: "GitHub Token",
-    regex: /\b(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_]{20,255}\b/g,
-    replacement: "[REDACTED_GITHUB_TOKEN]"
-  },
-  {
-    name: "Google API Key",
-    regex: /\bAIza[0-9A-Za-z\-_]{28,45}\b/g,
-    replacement: "[REDACTED_GOOGLE_KEY]"
-  },
-  {
-    name: "Stripe Secret Key",
-    regex: /\b(sk|rk)_(live|test)_[0-9A-Za-z]{16,99}\b/g,
-    replacement: "[REDACTED_STRIPE_KEY]"
-  },
-  {
-    name: "Slack Token",
-    regex: /\bxox[baprs]-[0-9A-Za-z\-]{10,120}\b/g,
-    replacement: "[REDACTED_SLACK_TOKEN]"
-  },
-  {
-    name: "JWT Token",
-    regex: /\beyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\b/g,
-    replacement: "[REDACTED_JWT]"
-  },
-  {
-    name: "Database Connection URI Password",
-    regex: /\b(postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|amqp):\/\/([^:\s]+):([^@\s]+)@/gi,
-    replacement: "$1://$2:[REDACTED]@"
-  },
-  {
-    name: "Bearer Header",
-    regex: /\b(Bearer\s+)[A-Za-z0-9\-._~+/]+=*/gi,
-    replacement: "$1[REDACTED_TOKEN]"
-  },
-  {
-    name: "Key-Value Secret Assignment",
-    regex: /\b(password|passwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|private[_-]?key|client[_-]?secret|webhook[_-]?secret)\b(\s*[:=]\s*["']?)([^\s"'\n,;]{4,})(["']?)/gi,
-    replacement: "$1$2[REDACTED]$4"
-  }
-];
-function redactSecrets(input, maxLength = 2400) {
-  if (!input) return "";
-  let result = input.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "");
-  for (const rule of SECRET_PATTERNS) {
-    result = result.replace(rule.regex, rule.replacement);
-  }
-  return result.trim().slice(0, maxLength);
-}
-function maskSecretSample(raw) {
-  const cleaned = (raw || "").trim();
-  if (!cleaned) return "[REDACTED]";
-  if (cleaned.length <= 8) return "[REDACTED]";
-  return `${cleaned.slice(0, 4)}****${cleaned.slice(-2)} [REDACTED]`;
-}
-function sanitizePlainText(input, maxLength = 500) {
-  if (typeof input !== "string") return "";
-  return input.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "").trim().slice(0, maxLength);
-}
-
-// src/services/security/scannerNormalizer.ts
 var execFileAsync = promisify(execFile);
 function normalizeSeverity(raw) {
   const s = String(raw || "").trim().toLowerCase();
@@ -3275,6 +3701,43 @@ async function triggerRealOrImportedScan(params) {
       resourceId: repo.id,
       details: { repo: repo.fullName, scanJobId: job.id, ...summary }
     });
+    try {
+      const [org] = await db.select({ name: organisations.name, settingsJson: organisations.settingsJson }).from(organisations).where(eq2(organisations.id, params.orgId)).limit(1);
+      const notifSettings = parseNotificationSettings(org?.settingsJson);
+      const criticalCount = findings.filter((f) => f.severity === "critical").length;
+      const highCount = findings.filter((f) => f.severity === "high").length;
+      const mediumCount = findings.filter((f) => f.severity === "medium").length;
+      const highestSev = criticalCount > 0 ? "critical" : highCount > 0 ? "high" : mediumCount > 0 ? "medium" : "info";
+      await db.insert(notifications).values({
+        orgId: params.orgId,
+        title: `Scan finished: ${repo.fullName}`,
+        body: `${findings.length} finding(s) checked (${criticalCount} critical, ${highCount} high, ${mediumCount} medium).`,
+        severity: highestSev
+      });
+      if (findings.length > 0 && meetsSeverityThreshold(highestSev, notifSettings.alertSeverityThreshold)) {
+        const orgName = org?.name || "Commonly Workspace";
+        const recipient = notifSettings.recipientEmail || params.userEmail;
+        if (notifSettings.emailEnabled && notifSettings.scanAlertEmails && recipient) {
+          void sendScanAlertEmail({
+            to: recipient,
+            orgName,
+            repoFullName: repo.fullName,
+            criticalCount,
+            highCount,
+            totalFindings: findings.length
+          }).catch(() => void 0);
+        }
+        if (notifSettings.slackWebhookUrl) {
+          void sendSlackWebhookAlert({
+            webhookUrl: notifSettings.slackWebhookUrl,
+            title: `Scan alert: ${repo.fullName}`,
+            body: `${criticalCount} critical, ${highCount} high, ${findings.length} total findings detected.`,
+            severity: highestSev
+          }).catch(() => void 0);
+        }
+      }
+    } catch {
+    }
     return completedJob;
   } catch (err) {
     const failedAt = /* @__PURE__ */ new Date();
@@ -3874,7 +4337,7 @@ function registerEnterpriseRoutes(router) {
         return;
       }
       const managerEmail = sanitizePlainText(req.body?.managerEmail, 160).toLowerCase();
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(managerEmail)) {
+      if (!isValidEmail(managerEmail)) {
         res.status(400).json({ error: "Provide a valid manager email address to escalate." });
         return;
       }
@@ -3890,10 +4353,49 @@ function registerEnterpriseRoutes(router) {
         res.status(404).json({ error: "Finding not found." });
         return;
       }
+      const [org] = await db.select().from(organisations).where(eq3(organisations.id, req.orgContext.orgId)).limit(1);
+      const notifSettings = parseNotificationSettings(org?.settingsJson);
+      const orgName = org?.name || req.orgContext.orgName || "Commonly Workspace";
+      let emailResult = {
+        delivered: false,
+        status: "disabled",
+        message: "Email alerts are turned off in Settings."
+      };
+      if (notifSettings.emailEnabled && notifSettings.escalationEmails) {
+        emailResult = await sendEscalationAlertEmail({
+          to: managerEmail,
+          orgName,
+          findingCode: updated.findingCode,
+          findingTitle: updated.title,
+          severity: updated.severity,
+          escalatedBy: req.authContext.email || req.authContext.displayName,
+          note: note || void 0
+        });
+      }
+      let slackResult = {
+        delivered: false,
+        status: "not_configured",
+        message: "No Slack webhook configured."
+      };
+      if (notifSettings.slackWebhookUrl) {
+        slackResult = await sendSlackWebhookAlert({
+          webhookUrl: notifSettings.slackWebhookUrl,
+          title: `Escalated: ${updated.findingCode} \u2014 ${updated.title}`,
+          body: `Escalated to ${managerEmail} by ${req.authContext.email}.${note ? ` Note: ${note}` : ""}`,
+          severity: updated.severity
+        });
+      }
+      const deliveryParts = [];
+      if (emailResult.delivered) deliveryParts.push(`Email sent to ${managerEmail}`);
+      else if (emailResult.status === "not_configured") deliveryParts.push("Email not configured on server yet");
+      else if (emailResult.status === "failed") deliveryParts.push(`Email failed: ${emailResult.message}`);
+      if (slackResult.delivered) deliveryParts.push("Slack alert sent");
+      else if (slackResult.status === "failed") deliveryParts.push(`Slack failed: ${slackResult.message}`);
+      const deliverySummary = deliveryParts.length > 0 ? deliveryParts.join(" \xB7 ") : "Logged in Notification Centre.";
       await db.insert(notifications).values({
         orgId: req.orgContext.orgId,
         title: `Escalated: ${updated.findingCode} (${updated.severity.toUpperCase()})`,
-        body: `Escalated to ${managerEmail} by ${req.authContext.email}.${note ? ` Note: ${note}` : ""} (Email/Slack delivery: Coming soon)`,
+        body: `Escalated to ${managerEmail} by ${req.authContext.email}.${note ? ` Note: ${note}` : ""} (${deliverySummary})`,
         severity: updated.severity
       });
       await logAuditEvent({
@@ -3903,48 +4405,262 @@ function registerEnterpriseRoutes(router) {
         action: "finding.escalated",
         resourceType: "security_finding",
         resourceId: findingId,
-        details: { managerEmail, note: note || void 0 }
+        details: {
+          managerEmail,
+          note: note || void 0,
+          emailDelivered: emailResult.delivered,
+          slackDelivered: slackResult.delivered
+        }
       });
       res.json({
         finding: updated,
-        deliveryNotice: "Logged in notification centre. Email & Slack webhook delivery are Coming soon."
+        emailResult,
+        slackResult,
+        deliveryNotice: deliverySummary
       });
     }
   );
   router.get("/notifications", requireAuth, requireOrgMembership, async (req, res) => {
-    const items = await db.select().from(notifications).where(eq3(notifications.orgId, req.orgContext.orgId)).orderBy(desc2(notifications.createdAt)).limit(30);
+    const [items, orgRows] = await Promise.all([
+      db.select().from(notifications).where(eq3(notifications.orgId, req.orgContext.orgId)).orderBy(desc2(notifications.createdAt)).limit(50),
+      db.select({ settingsJson: organisations.settingsJson }).from(organisations).where(eq3(organisations.id, req.orgContext.orgId)).limit(1)
+    ]);
+    const emailStatus = getEmailProviderStatus();
+    const notifSettings = parseNotificationSettings(orgRows[0]?.settingsJson);
     res.json({
       notifications: items,
       unreadCount: items.filter((n) => !n.read).length,
-      stubs: {
-        email: { status: "coming_soon", label: "Email alerts (Coming soon)" },
-        slack: { status: "coming_soon", label: "Slack webhook alerts (Coming soon)" }
+      channels: {
+        email: {
+          configured: emailStatus.configured,
+          provider: emailStatus.provider,
+          label: emailStatus.label,
+          fromAddress: emailStatus.fromAddress,
+          enabled: notifSettings.emailEnabled,
+          setupHint: emailStatus.setupHint
+        },
+        slack: {
+          configured: Boolean(notifSettings.slackWebhookUrl),
+          maskedWebhook: maskSlackWebhookUrl(notifSettings.slackWebhookUrl)
+        }
       }
     });
   });
+  router.post(
+    "/notifications/:id/read",
+    requireAuth,
+    requireOrgMembership,
+    async (req, res) => {
+      const notifId = parseIntId(req.params.id);
+      if (!notifId) {
+        res.status(400).json({ error: "Invalid notification ID." });
+        return;
+      }
+      const [updated] = await db.update(notifications).set({ read: true }).where(
+        and3(eq3(notifications.id, notifId), eq3(notifications.orgId, req.orgContext.orgId))
+      ).returning();
+      if (!updated) {
+        res.status(404).json({ error: "Notification not found." });
+        return;
+      }
+      res.json({ ok: true, notification: updated });
+    }
+  );
+  router.delete(
+    "/notifications/:id",
+    requireAuth,
+    requireOrgMembership,
+    requireWriteAccess,
+    async (req, res) => {
+      const notifId = parseIntId(req.params.id);
+      if (!notifId) {
+        res.status(400).json({ error: "Invalid notification ID." });
+        return;
+      }
+      const [deleted] = await db.delete(notifications).where(
+        and3(eq3(notifications.id, notifId), eq3(notifications.orgId, req.orgContext.orgId))
+      ).returning();
+      if (!deleted) {
+        res.status(404).json({ error: "Notification not found." });
+        return;
+      }
+      res.json({ ok: true });
+    }
+  );
+  router.post(
+    "/notifications/clear-read",
+    requireAuth,
+    requireOrgMembership,
+    requireWriteAccess,
+    async (req, res) => {
+      await db.delete(notifications).where(and3(eq3(notifications.orgId, req.orgContext.orgId), eq3(notifications.read, true)));
+      res.json({ ok: true });
+    }
+  );
+  router.get(
+    "/notifications/settings",
+    requireAuth,
+    requireOrgMembership,
+    async (req, res) => {
+      const [org] = await db.select({ settingsJson: organisations.settingsJson }).from(organisations).where(eq3(organisations.id, req.orgContext.orgId)).limit(1);
+      const settings = parseNotificationSettings(org?.settingsJson);
+      const emailStatus = getEmailProviderStatus();
+      res.json({
+        settings: {
+          emailEnabled: settings.emailEnabled,
+          signInEmails: settings.signInEmails,
+          escalationEmails: settings.escalationEmails,
+          scanAlertEmails: settings.scanAlertEmails,
+          alertSeverityThreshold: settings.alertSeverityThreshold,
+          recipientEmail: settings.recipientEmail,
+          slackConfigured: Boolean(settings.slackWebhookUrl),
+          slackWebhookMasked: maskSlackWebhookUrl(settings.slackWebhookUrl)
+        },
+        emailProvider: emailStatus
+      });
+    }
+  );
+  router.patch(
+    "/notifications/settings",
+    requireAuth,
+    requireOrgMembership,
+    requireSecurityLeadOrAdmin,
+    async (req, res) => {
+      const [org] = await db.select().from(organisations).where(eq3(organisations.id, req.orgContext.orgId)).limit(1);
+      if (!org) {
+        res.status(404).json({ error: "Organisation not found." });
+        return;
+      }
+      let rawSettings = {};
+      try {
+        rawSettings = JSON.parse(org.settingsJson || "{}");
+      } catch {
+        rawSettings = {};
+      }
+      const prev = parseNotificationSettings(org.settingsJson);
+      const rawRecipient = typeof req.body?.recipientEmail === "string" ? req.body.recipientEmail.trim().toLowerCase() : prev.recipientEmail;
+      if (rawRecipient && !isValidEmail(rawRecipient)) {
+        res.status(400).json({ error: "Enter a valid alert recipient email address." });
+        return;
+      }
+      let nextSlackWebhook = prev.slackWebhookUrl;
+      if (req.body?.clearSlackWebhook === true) {
+        nextSlackWebhook = "";
+      } else if (typeof req.body?.slackWebhookUrl === "string" && req.body.slackWebhookUrl.trim()) {
+        const candidate = req.body.slackWebhookUrl.trim();
+        if (!isValidSlackWebhookUrl(candidate)) {
+          res.status(400).json({
+            error: "Slack webhook URL must start with https://hooks.slack.com/services/."
+          });
+          return;
+        }
+        nextSlackWebhook = candidate;
+      }
+      const rawThreshold = req.body?.alertSeverityThreshold;
+      const alertSeverityThreshold = rawThreshold === "critical" || rawThreshold === "high" || rawThreshold === "medium" || rawThreshold === "low" ? rawThreshold : prev.alertSeverityThreshold;
+      const nextNotifications = {
+        emailEnabled: typeof req.body?.emailEnabled === "boolean" ? req.body.emailEnabled : prev.emailEnabled,
+        signInEmails: typeof req.body?.signInEmails === "boolean" ? req.body.signInEmails : prev.signInEmails,
+        escalationEmails: typeof req.body?.escalationEmails === "boolean" ? req.body.escalationEmails : prev.escalationEmails,
+        scanAlertEmails: typeof req.body?.scanAlertEmails === "boolean" ? req.body.scanAlertEmails : prev.scanAlertEmails,
+        alertSeverityThreshold,
+        recipientEmail: rawRecipient,
+        slackWebhookUrl: nextSlackWebhook
+      };
+      rawSettings.notifications = nextNotifications;
+      await db.update(organisations).set({ settingsJson: JSON.stringify(rawSettings), updatedAt: /* @__PURE__ */ new Date() }).where(eq3(organisations.id, org.id));
+      await logAuditEvent({
+        orgId: org.id,
+        actorUserId: req.authContext.userId,
+        actorEmail: req.authContext.email,
+        action: "notification_settings.updated",
+        resourceType: "organisation",
+        resourceId: org.id,
+        details: {
+          emailEnabled: nextNotifications.emailEnabled,
+          signInEmails: nextNotifications.signInEmails,
+          escalationEmails: nextNotifications.escalationEmails,
+          scanAlertEmails: nextNotifications.scanAlertEmails,
+          alertSeverityThreshold: nextNotifications.alertSeverityThreshold,
+          slackConfigured: Boolean(nextNotifications.slackWebhookUrl)
+        }
+      });
+      res.json({
+        settings: {
+          emailEnabled: nextNotifications.emailEnabled,
+          signInEmails: nextNotifications.signInEmails,
+          escalationEmails: nextNotifications.escalationEmails,
+          scanAlertEmails: nextNotifications.scanAlertEmails,
+          alertSeverityThreshold: nextNotifications.alertSeverityThreshold,
+          recipientEmail: nextNotifications.recipientEmail,
+          slackConfigured: Boolean(nextNotifications.slackWebhookUrl),
+          slackWebhookMasked: maskSlackWebhookUrl(nextNotifications.slackWebhookUrl)
+        },
+        emailProvider: getEmailProviderStatus()
+      });
+    }
+  );
+  const handleTestNotification = async (req, res) => {
+    const channel = req.body?.channel === "slack" ? "slack" : "email";
+    const [org] = await db.select().from(organisations).where(eq3(organisations.id, req.orgContext.orgId)).limit(1);
+    const settings = parseNotificationSettings(org?.settingsJson);
+    const orgName = org?.name || req.orgContext.orgName || "Commonly Workspace";
+    if (channel === "slack") {
+      const result2 = await sendSlackWebhookAlert({
+        webhookUrl: settings.slackWebhookUrl,
+        title: `Test alert from ${orgName}`,
+        body: `Triggered by ${req.authContext.email} to verify Slack notifications.`,
+        severity: "info"
+      });
+      await db.insert(notifications).values({
+        orgId: req.orgContext.orgId,
+        title: "Slack test alert",
+        body: result2.message,
+        severity: result2.delivered ? "info" : "medium"
+      });
+      res.json({ ok: result2.delivered, ...result2 });
+      return;
+    }
+    const to = (typeof req.body?.recipientEmail === "string" && isValidEmail(req.body.recipientEmail) ? req.body.recipientEmail.trim().toLowerCase() : "") || settings.recipientEmail || req.authContext.email;
+    if (!to || !isValidEmail(to)) {
+      res.status(400).json({ error: "No valid recipient email found for this account." });
+      return;
+    }
+    const result = await sendTestAlertEmail({
+      to,
+      orgName,
+      triggeredBy: req.authContext.email || req.authContext.displayName
+    });
+    await db.insert(notifications).values({
+      orgId: req.orgContext.orgId,
+      title: result.delivered ? "Test email sent" : "Test email not sent",
+      body: result.message,
+      severity: result.delivered ? "info" : "medium"
+    });
+    await logAuditEvent({
+      orgId: req.orgContext.orgId,
+      actorUserId: req.authContext.userId,
+      actorEmail: req.authContext.email,
+      action: "notification.test_email",
+      resourceType: "organisation",
+      resourceId: req.orgContext.orgId,
+      details: { delivered: result.delivered, status: result.status, provider: result.provider }
+    });
+    res.json({ ok: result.delivered, ...result });
+  };
+  router.post(
+    "/notifications/test",
+    requireAuth,
+    requireOrgMembership,
+    requireWriteAccess,
+    handleTestNotification
+  );
   router.post(
     "/notifications/test-stub",
     requireAuth,
     requireOrgMembership,
     requireSecurityLeadOrAdmin,
-    async (req, res) => {
-      const channel = req.body?.channel === "slack" ? "slack" : "email";
-      await logAuditEvent({
-        orgId: req.orgContext.orgId,
-        actorUserId: req.authContext.userId,
-        actorEmail: req.authContext.email,
-        action: `notification_stub.previewed_${channel}`,
-        resourceType: "organisation",
-        resourceId: req.orgContext.orgId,
-        details: { channel, delivered: false }
-      });
-      res.json({
-        ok: true,
-        delivered: false,
-        status: "coming_soon",
-        message: channel === "slack" ? "Slack webhook delivery is Coming soon. No external message was sent." : "Email delivery is Coming soon. No external email was sent."
-      });
-    }
+    handleTestNotification
   );
   router.get(
     "/findings/:id/playbook",
@@ -5138,6 +5854,7 @@ var ALLOWED_ROUTES = /* @__PURE__ */ new Set([
   "/everyday-help",
   "/intro",
   "/poster",
+  "/letter",
   "/trust",
   "/auth",
   "/profile"
@@ -5875,6 +6592,7 @@ Rules:
     { patterns: [/^(open|go to|show|take me to)\s+(the\s+)?(org\s+|workspace\s+)?settings$/], route: "/security/settings", label: "Settings" },
     { patterns: [/^(open|go to|show|take me to)\s+(the\s+)?trust\s*center$/], route: "/trust", label: "Trust Center" },
     { patterns: [/^(open|go to|show|take me to)\s+(the\s+)?(day\s*1\s*)?poster$/], route: "/poster", label: "Day 1 Poster" },
+    { patterns: [/^(open|go to|show|take me to)\s+(the\s+)?(founder\s+)?letter$/], route: "/letter", label: "Founder Letter" },
     { patterns: [/^(open|go to|show|take me to)\s+(the\s+)?workspace$/], route: "/workspace", label: "Document Workspace" },
     { patterns: [/^(open|go to|show|take me to)\s+(the\s+)?forms?$/], route: "/forms", label: "Forms" },
     { patterns: [/^(open|go to|show|take me to)\s+(the\s+)?calculators?$/], route: "/calculators", label: "Calculators" },
@@ -6325,7 +7043,85 @@ function createSecurityApiRouter() {
       aiConfigured: isAiProviderConfigured()
     });
   });
-  router.post("/notifications/read-all", requireAuth, requireOrgMembership, requireWriteAccess, async (req, res) => {
+  const recentSignInConfirmations = /* @__PURE__ */ new Map();
+  router.post("/auth/signin-confirm", requireAuth, async (req, res) => {
+    const authCtx = req.authContext;
+    const email = authCtx.email?.trim().toLowerCase();
+    if (!email || !isValidEmail(email)) {
+      res.json({
+        ok: true,
+        emailSent: false,
+        status: "no_email",
+        message: "No email address is attached to this sign-in method."
+      });
+      return;
+    }
+    const now = Date.now();
+    const lastSent = recentSignInConfirmations.get(authCtx.uid) ?? 0;
+    if (now - lastSent < 5 * 6e4) {
+      res.json({
+        ok: true,
+        emailSent: false,
+        status: "deduped",
+        message: "Sign-in confirmation already processed for this recent session."
+      });
+      return;
+    }
+    recentSignInConfirmations.set(authCtx.uid, now);
+    if (recentSignInConfirmations.size > 5e3) recentSignInConfirmations.clear();
+    const providerLabels = {
+      "google.com": "Google",
+      "github.com": "GitHub",
+      "microsoft.com": "Microsoft",
+      "apple.com": "Apple",
+      password: "Email & Password",
+      emailLink: "Email Magic Link",
+      phone: "Phone SMS"
+    };
+    const providerLabel = providerLabels[authCtx.signInProvider] || authCtx.signInProvider || "Account Sign-In";
+    const signedInAt = (/* @__PURE__ */ new Date()).toISOString().replace("T", " ").slice(0, 19);
+    let workspaceName;
+    let shouldSendEmail = true;
+    const orgId = authCtx.activeOrgId;
+    if (orgId) {
+      const [org] = await db.select({ name: organisations.name, settingsJson: organisations.settingsJson }).from(organisations).where(eq5(organisations.id, orgId)).limit(1);
+      if (org) {
+        workspaceName = org.name;
+        const notifSettings = parseNotificationSettings(org.settingsJson);
+        shouldSendEmail = notifSettings.emailEnabled && notifSettings.signInEmails;
+      }
+    }
+    const emailResult = shouldSendEmail ? await sendSignInConfirmationEmail({
+      to: email,
+      displayName: authCtx.displayName,
+      providerLabel,
+      signedInAt,
+      workspaceName
+    }) : {
+      delivered: false,
+      provider: "none",
+      status: "not_configured",
+      message: "Sign-in confirmation emails are turned off in workspace Settings."
+    };
+    if (orgId) {
+      const notice = emailResult.delivered ? `Confirmation email sent to ${email}.` : emailResult.status === "not_configured" ? "In-app login recorded. Configure RESEND_API_KEY or SMTP to send confirmation emails." : `In-app login recorded. Email delivery failed: ${emailResult.message}`;
+      await db.insert(notifications).values({
+        orgId,
+        userId: authCtx.userId,
+        title: `New sign-in via ${providerLabel}`,
+        body: `${email} signed in at ${signedInAt} UTC. ${notice}`,
+        severity: "info"
+      });
+    }
+    res.json({
+      ok: true,
+      emailSent: emailResult.delivered,
+      status: emailResult.status,
+      provider: emailResult.provider,
+      message: emailResult.message
+    });
+  });
+  router.post("/notifications/read-all", requireAuth, requireOrgMembership, async (req, res) => {
     await db.update(notifications).set({ read: true }).where(eq5(notifications.orgId, req.orgContext.orgId));
     res.json({ ok: true });
   });
@@ -7044,6 +7840,599 @@ function createSecurityApiRouter() {
   return router;
 }
 
+// src/lib/letterContent.ts
+import {
+  AlignmentType,
+  BorderStyle,
+  Document,
+  ImageRun,
+  Packer,
+  Paragraph,
+  Table,
+  TableCell,
+  TableRow,
+  TextRun,
+  VerticalAlign,
+  WidthType
+} from "docx";
+import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
+var BRAND_NAME = "COMMONLY";
+var BRAND_TAGLINE = "Finding risks is easy. Fixing them is the hard part.";
+var BRAND_EMAIL = "connectcommonly@gmail.com";
+var SITE_URL = "commonly.site";
+var SUBJECT_LINE = "Introducing Commonly \u2014 Company Overview & Platform Capabilities";
+var DEFAULT_FOUNDER = "Rishab Raj Srivastav";
+var DEFAULT_RECIPIENT = "Prospective Clients, Engineering Leaders & Partners";
+var DEFAULT_OPENING = "Dear Partners,";
+var INTRO_PARAGRAPHS = [
+  "Most software organizations do not struggle because they lack another detection tool. They struggle because critical findings scatter across repositories, spreadsheets, and message threads without a single owner, a firm deadline, or a reliable path to closure. Left unresolved, those gaps slow delivery, complicate customer security reviews, and gradually erode trust.",
+  "Commonly (commonly.site) was founded to bring security visibility and operational accountability together inside one calm, disciplined workspace. Designed for founders, engineering teams, and growing organizations, Commonly replaces fragmented alert backlogs with clear ownership, structured remediation, and practical compliance readiness\u2014without enterprise bloat."
+];
+var CAPABILITIES = [
+  {
+    numeral: "01",
+    title: "Automated Repository Security Scanning",
+    body: "Connects directly with GitHub repositories to identify known dependency vulnerabilities (via OSV.dev), exposed secrets, and configuration weaknesses\u2014surfacing practical findings that engineering teams can evaluate and resolve without digging through disconnected scanners."
+  },
+  {
+    numeral: "02",
+    title: "Risk Prioritization & Accountable Ownership",
+    body: "Organizes findings by severity and exposure, assigns a named owner and firm remediation due date, monitors overdue commitments, sends structured reminders and escalations, and preserves a complete audit trail from discovery to verified closure."
+  },
+  {
+    numeral: "03",
+    title: "Role-Aware Workspace Assistant (Commonly AI)",
+    body: "Operates inside the platform with strict role-based permission checks to trigger live scans, check workspace health, update finding statuses, prepare executive and technical reports, and translate technical risk into clear, plain-language guidance."
+  },
+  {
+    numeral: "04",
+    title: "Compliance Readiness & Security Questionnaires",
+    body: "Supports SOC 2 and ISO 27001 readiness checklists, structured security questionnaire matching, and a public Trust Center so growing organizations can present their security posture clearly during customer and partner reviews."
+  },
+  {
+    numeral: "05",
+    title: "Notifications, Alerts & Executive Reporting",
+    body: "Delivers timely email and Slack alerts, sign-in confirmations, and organized workspace notifications alongside concise executive summaries and technical remediation reports tailored for leadership and engineering teams alike."
+  },
+  {
+    numeral: "06",
+    title: "Operational Clarity & Essential Workflows",
+    body: "Brings essential business documents, governance tasks, and cross-team follow-through together with security operations\u2014reducing context switching and keeping day-to-day execution disciplined inside one unified workspace."
+  }
+];
+var CLOSING_LINE = "We welcome the opportunity to collaborate with organizations, founders, engineering leaders, and partners who value focused, dependable software. Visit commonly.site to explore the platform, or write directly to connectcommonly@gmail.com to connect with us.";
+function normalizeText(raw, fallback, maxLen = 120) {
+  const cleaned = String(raw ?? "").replace(/[\r\n\t]+/g, " ").trim();
+  return (cleaned || fallback).slice(0, maxLen);
+}
+function toWinAnsi(value) {
+  return value.replace(/[\u2014\u2013]/g, " - ").replace(/[\u2018\u2019]/g, "'").replace(/[\u201C\u201D]/g, '"').replace(/\u2022/g, "-").replace(/\u00B7/g, "\xB7").replace(/[^\x20-\x7E\xA0-\xFF]/g, "");
+}
+function wrapText(text2, font, fontSize, maxWidth) {
+  const words = toWinAnsi(text2).split(/\s+/).filter(Boolean);
+  const lines = [];
+  let current = "";
+  for (const word of words) {
+    const candidate = current ? `${current} ${word}` : word;
+    if (font.widthOfTextAtSize(candidate, fontSize) <= maxWidth) {
+      current = candidate;
+    } else {
+      if (current) lines.push(current);
+      current = word;
+    }
+  }
+  if (current) lines.push(current);
+  return lines;
+}
+async function generateLetterPdfBytes(opts = {}) {
+  const founderName = normalizeText(opts.founderName, DEFAULT_FOUNDER);
+  const recipient = normalizeText(opts.recipient, DEFAULT_RECIPIENT);
+  const salutation = normalizeText(opts.salutation, DEFAULT_OPENING, 80);
+  const pdfDoc = await PDFDocument.create();
+  pdfDoc.setTitle(`${BRAND_NAME} - Official Letter`);
+  pdfDoc.setAuthor(founderName);
+  pdfDoc.setSubject(toWinAnsi(SUBJECT_LINE));
+  const pageWidth = 595.28;
+  const pageHeight = 841.89;
+  const marginX = 52;
+  const contentWidth = pageWidth - marginX * 2;
+  const page = pdfDoc.addPage([pageWidth, pageHeight]);
+  const fontRegular = await pdfDoc.embedFont(StandardFonts.Helvetica);
+  const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+  const black = rgb(0.05, 0.05, 0.05);
+  const bodyInk = rgb(0.18, 0.18, 0.18);
+  const mutedInk = rgb(0.42, 0.42, 0.42);
+  const ruleDark = rgb(0.1, 0.1, 0.1);
+  const ruleLight = rgb(0.84, 0.84, 0.84);
+  const drawTrackedText = (text2, x, yPos, size, font, color, tracking) => {
+    let cursorX = x;
+    for (const char of text2) {
+      page.drawText(char, { x: cursorX, y: yPos, size, font, color });
+      cursorX += font.widthOfTextAtSize(char, size) + tracking;
+    }
+  };
+  let y = pageHeight - 58;
+  let textStartX = marginX;
+  if (opts.logoBytes && opts.logoBytes.length > 0) {
+    const logoImage = await pdfDoc.embedPng(opts.logoBytes);
+    const logoSize = 34;
+    page.drawImage(logoImage, {
+      x: marginX,
+      y: y - 19,
+      width: logoSize,
+      height: logoSize
+    });
+    textStartX = marginX + logoSize + 13;
+  }
+  drawTrackedText(BRAND_NAME, textStartX, y, 17, fontBold, black, 2.3);
+  const siteText = toWinAnsi(SITE_URL);
+  const siteWidth = fontBold.widthOfTextAtSize(siteText, 8.6);
+  page.drawText(siteText, {
+    x: pageWidth - marginX - siteWidth,
+    y: y + 3,
+    size: 8.6,
+    font: fontBold,
+    color: black
+  });
+  y -= 13.5;
+  page.drawText(toWinAnsi(BRAND_TAGLINE), {
+    x: textStartX,
+    y,
+    size: 8.2,
+    font: fontRegular,
+    color: mutedInk
+  });
+  const emailText = toWinAnsi(BRAND_EMAIL);
+  const emailWidth = fontRegular.widthOfTextAtSize(emailText, 8.2);
+  page.drawText(emailText, {
+    x: pageWidth - marginX - emailWidth,
+    y: y + 0.5,
+    size: 8.2,
+    font: fontRegular,
+    color: mutedInk
+  });
+  y -= 42;
+  page.drawLine({
+    start: { x: marginX, y },
+    end: { x: pageWidth - marginX, y },
+    thickness: 0.9,
+    color: ruleDark
+  });
+  y -= 28;
+  const metaRows = [
+    ["From", `${founderName}, Founder - Commonly`, bodyInk],
+    ["To", recipient, bodyInk],
+    ["Contact", `${SITE_URL}  \xB7  ${BRAND_EMAIL}`, mutedInk]
+  ];
+  for (const [label, value, color] of metaRows) {
+    page.drawText(label, {
+      x: marginX,
+      y,
+      size: 8.9,
+      font: fontBold,
+      color: black
+    });
+    page.drawText(toWinAnsi(value), {
+      x: marginX + 60,
+      y,
+      size: 8.9,
+      font: fontRegular,
+      color
+    });
+    y -= 14.5;
+  }
+  y -= 6;
+  page.drawLine({
+    start: { x: marginX, y },
+    end: { x: pageWidth - marginX, y },
+    thickness: 0.45,
+    color: ruleLight
+  });
+  y -= 14.5;
+  drawTrackedText("SUBJECT", marginX, y, 7.2, fontBold, mutedInk, 1);
+  y -= 13.5;
+  page.drawText(toWinAnsi(SUBJECT_LINE), {
+    x: marginX,
+    y,
+    size: 10.6,
+    font: fontBold,
+    color: black
+  });
+  y -= 11;
+  page.drawLine({
+    start: { x: marginX, y },
+    end: { x: pageWidth - marginX, y },
+    thickness: 0.45,
+    color: ruleLight
+  });
+  y -= 25;
+  page.drawText(toWinAnsi(salutation), {
+    x: marginX,
+    y,
+    size: 9.2,
+    font: fontBold,
+    color: black
+  });
+  y -= 16;
+  const p1Lines = wrapText(INTRO_PARAGRAPHS[0], fontRegular, 8.7, contentWidth);
+  for (const line of p1Lines) {
+    page.drawText(line, { x: marginX, y, size: 8.7, font: fontRegular, color: bodyInk });
+    y -= 12.6;
+  }
+  y -= 8;
+  const p2Lines = wrapText(INTRO_PARAGRAPHS[1], fontRegular, 8.7, contentWidth);
+  const boldLead = `Commonly (${SITE_URL})`;
+  const boldLeadW = fontBold.widthOfTextAtSize(boldLead, 8.7);
+  p2Lines.forEach((line, idx) => {
+    if (idx === 0 && line.startsWith(boldLead)) {
+      page.drawText(boldLead, { x: marginX, y, size: 8.7, font: fontBold, color: black });
+      page.drawText(line.slice(boldLead.length), {
+        x: marginX + boldLeadW,
+        y,
+        size: 8.7,
+        font: fontRegular,
+        color: bodyInk
+      });
+    } else {
+      page.drawText(line, { x: marginX, y, size: 8.7, font: fontRegular, color: bodyInk });
+    }
+    y -= 12.6;
+  });
+  y -= 10;
+  drawTrackedText("CORE PLATFORM CAPABILITIES", marginX, y, 7.6, fontBold, black, 1.15);
+  y -= 6;
+  page.drawLine({
+    start: { x: marginX, y },
+    end: { x: pageWidth - marginX, y },
+    thickness: 0.9,
+    color: ruleDark
+  });
+  const capBodyW = contentWidth - 28;
+  CAPABILITIES.forEach((item, idx) => {
+    y -= 12.5;
+    page.drawText(item.numeral, {
+      x: marginX,
+      y,
+      size: 8.2,
+      font: fontBold,
+      color: mutedInk
+    });
+    page.drawText(toWinAnsi(item.title), {
+      x: marginX + 28,
+      y,
+      size: 8.6,
+      font: fontBold,
+      color: black
+    });
+    y -= 10.6;
+    const lines = wrapText(item.body, fontRegular, 7.9, capBodyW);
+    for (const line of lines) {
+      page.drawText(line, {
+        x: marginX + 28,
+        y,
+        size: 7.9,
+        font: fontRegular,
+        color: bodyInk
+      });
+      y -= 10.2;
+    }
+    y -= 2.5;
+    page.drawLine({
+      start: { x: marginX, y },
+      end: { x: pageWidth - marginX, y },
+      thickness: idx < CAPABILITIES.length - 1 ? 0.35 : 0.5,
+      color: ruleLight
+    });
+  });
+  y -= 15;
+  const closingLines = wrapText(CLOSING_LINE, fontRegular, 8.2, contentWidth);
+  for (const line of closingLines) {
+    page.drawText(line, { x: marginX, y, size: 8.2, font: fontRegular, color: bodyInk });
+    y -= 11.4;
+  }
+  y -= 14;
+  page.drawLine({
+    start: { x: marginX, y },
+    end: { x: pageWidth - marginX, y },
+    thickness: 0.75,
+    color: ruleDark
+  });
+  y -= 15;
+  page.drawText("With respect and best regards,", {
+    x: marginX,
+    y,
+    size: 8.4,
+    font: fontRegular,
+    color: bodyInk
+  });
+  const sigSiteWidth = fontBold.widthOfTextAtSize(siteText, 8.2);
+  const sigEmailWidth = fontRegular.widthOfTextAtSize(emailText, 8);
+  y -= 24;
+  page.drawText(toWinAnsi(founderName), {
+    x: marginX,
+    y,
+    size: 11,
+    font: fontBold,
+    color: black
+  });
+  page.drawText(siteText, {
+    x: pageWidth - marginX - sigSiteWidth,
+    y: y + 2,
+    size: 8.2,
+    font: fontBold,
+    color: black
+  });
+  y -= 12.5;
+  page.drawText("Founder, Commonly", {
+    x: marginX,
+    y,
+    size: 8.3,
+    font: fontRegular,
+    color: mutedInk
+  });
+  page.drawText(emailText, {
+    x: pageWidth - marginX - sigEmailWidth,
+    y: y + 1,
+    size: 8,
+    font: fontRegular,
+    color: mutedInk
+  });
+  page.drawLine({
+    start: { x: marginX, y: 34 },
+    end: { x: pageWidth - marginX, y: 34 },
+    thickness: 0.35,
+    color: ruleLight
+  });
+  const footerText = toWinAnsi(`${BRAND_NAME}   \xB7   ${SITE_URL}   \xB7   ${BRAND_EMAIL}`);
+  const footerWidth = fontRegular.widthOfTextAtSize(footerText, 7);
+  page.drawText(footerText, {
+    x: (pageWidth - footerWidth) / 2,
+    y: 23,
+    size: 7,
+    font: fontRegular,
+    color: mutedInk
+  });
+  return pdfDoc.save();
+}
+async function generateLetterDocxBuffer(opts = {}) {
+  const founderName = normalizeText(opts.founderName, DEFAULT_FOUNDER);
+  const recipient = normalizeText(opts.recipient, DEFAULT_RECIPIENT);
+  const salutation = normalizeText(opts.salutation, DEFAULT_OPENING, 80);
+  const noBorder = {
+    top: { style: BorderStyle.NONE, size: 0, color: "FFFFFF" },
+    bottom: { style: BorderStyle.NONE, size: 0, color: "FFFFFF" },
+    left: { style: BorderStyle.NONE, size: 0, color: "FFFFFF" },
+    right: { style: BorderStyle.NONE, size: 0, color: "FFFFFF" }
+  };
+  const brandBlock = new Table({
+    width: { size: 100, type: WidthType.PERCENTAGE },
+    borders: {
+      top: { style: BorderStyle.NONE, size: 0, color: "FFFFFF" },
+      bottom: { style: BorderStyle.NONE, size: 0, color: "FFFFFF" },
+      left: { style: BorderStyle.NONE, size: 0, color: "FFFFFF" },
+      right: { style: BorderStyle.NONE, size: 0, color: "FFFFFF" },
+      insideHorizontal: { style: BorderStyle.NONE, size: 0, color: "FFFFFF" },
+      insideVertical: { style: BorderStyle.NONE, size: 0, color: "FFFFFF" }
+    },
+    rows: [
+      new TableRow({
+        children: [
+          new TableCell({
+            width: { size: 62, type: WidthType.PERCENTAGE },
+            borders: noBorder,
+            verticalAlign: VerticalAlign.CENTER,
+            children: [
+              new Paragraph({
+                spacing: { after: 25 },
+                children: [
+                  ...opts.logoBytes && opts.logoBytes.length > 0 ? [
+                    new ImageRun({
+                      data: opts.logoBytes,
+                      type: "png",
+                      transformation: { width: 32, height: 32 }
+                    }),
+                    new TextRun({ text: "   ", size: 20, font: "Inter" })
+                  ] : [],
+                  new TextRun({
+                    text: BRAND_NAME,
+                    bold: true,
+                    size: 34,
+                    font: "Inter",
+                    color: "0A0A0A"
+                  })
+                ]
+              }),
+              new Paragraph({
+                children: [
+                  new TextRun({
+                    text: BRAND_TAGLINE,
+                    size: 16,
+                    font: "Inter",
+                    color: "666666"
+                  })
+                ]
+              })
+            ]
+          }),
+          new TableCell({
+            width: { size: 38, type: WidthType.PERCENTAGE },
+            borders: noBorder,
+            verticalAlign: VerticalAlign.CENTER,
+            children: [
+              new Paragraph({
+                alignment: AlignmentType.RIGHT,
+                spacing: { after: 20 },
+                children: [
+                  new TextRun({
+                    text: SITE_URL,
+                    bold: true,
+                    size: 17,
+                    font: "Inter",
+                    color: "0A0A0A"
+                  })
+                ]
+              }),
+              new Paragraph({
+                alignment: AlignmentType.RIGHT,
+                children: [
+                  new TextRun({
+                    text: BRAND_EMAIL,
+                    size: 16,
+                    font: "Inter",
+                    color: "666666"
+                  })
+                ]
+              })
+            ]
+          })
+        ]
+      })
+    ]
+  });
+  const doc = new Document({
+    sections: [
+      {
+        properties: {
+          page: {
+            margin: { top: 760, right: 860, bottom: 680, left: 860 }
+          }
+        },
+        children: [
+          brandBlock,
+          // Generous vacant space between COMMONLY header and the divider line
+          new Paragraph({ spacing: { after: 400 }, children: [] }),
+          new Paragraph({
+            spacing: { after: 220 },
+            border: {
+              top: { color: "171717", space: 1, style: BorderStyle.SINGLE, size: 8 }
+            },
+            children: []
+          }),
+          new Paragraph({
+            spacing: { after: 40 },
+            children: [
+              new TextRun({ text: "From		", bold: true, size: 17, font: "Inter", color: "0A0A0A" }),
+              new TextRun({ text: `${founderName}, Founder \u2014 Commonly`, size: 17, font: "Inter", color: "262626" })
+            ]
+          }),
+          new Paragraph({
+            spacing: { after: 40 },
+            children: [
+              new TextRun({ text: "To		", bold: true, size: 17, font: "Inter", color: "0A0A0A" }),
+              new TextRun({ text: recipient, size: 17, font: "Inter", color: "262626" })
+            ]
+          }),
+          new Paragraph({
+            spacing: { after: 140 },
+            children: [
+              new TextRun({ text: "Contact		", bold: true, size: 17, font: "Inter", color: "0A0A0A" }),
+              new TextRun({ text: `${SITE_URL}  \xB7  ${BRAND_EMAIL}`, size: 17, font: "Inter", color: "666666" })
+            ]
+          }),
+          new Paragraph({
+            spacing: { before: 60, after: 20 },
+            border: {
+              top: { color: "D4D4D4", space: 8, style: BorderStyle.SINGLE, size: 4 }
+            },
+            children: [
+              new TextRun({ text: "SUBJECT", bold: true, size: 14, font: "Inter", color: "666666" })
+            ]
+          }),
+          new Paragraph({
+            spacing: { after: 200 },
+            border: {
+              bottom: { color: "D4D4D4", space: 8, style: BorderStyle.SINGLE, size: 4 }
+            },
+            children: [
+              new TextRun({ text: SUBJECT_LINE, bold: true, size: 20, font: "Inter", color: "0A0A0A" })
+            ]
+          }),
+          new Paragraph({
+            spacing: { after: 130 },
+            children: [
+              new TextRun({ text: salutation, bold: true, size: 18, font: "Inter", color: "0A0A0A" })
+            ]
+          }),
+          new Paragraph({
+            spacing: { after: 100, line: 260 },
+            children: [
+              new TextRun({ text: INTRO_PARAGRAPHS[0], size: 17, font: "Inter", color: "262626" })
+            ]
+          }),
+          new Paragraph({
+            spacing: { after: 150, line: 260 },
+            children: [
+              new TextRun({ text: `Commonly (${SITE_URL})`, bold: true, size: 17, font: "Inter", color: "0A0A0A" }),
+              new TextRun({
+                text: INTRO_PARAGRAPHS[1].slice(`Commonly (${SITE_URL})`.length),
+                size: 17,
+                font: "Inter",
+                color: "262626"
+              })
+            ]
+          }),
+          new Paragraph({
+            spacing: { before: 80, after: 60 },
+            border: {
+              bottom: { color: "171717", space: 4, style: BorderStyle.SINGLE, size: 6 }
+            },
+            children: [
+              new TextRun({ text: "CORE PLATFORM CAPABILITIES", bold: true, size: 15, font: "Inter", color: "0A0A0A" })
+            ]
+          }),
+          ...CAPABILITIES.map(
+            (c, idx) => new Paragraph({
+              spacing: { before: 55, after: 55, line: 220 },
+              border: idx < CAPABILITIES.length - 1 ? { bottom: { color: "E5E5E5", space: 4, style: BorderStyle.SINGLE, size: 3 } } : { bottom: { color: "D4D4D4", space: 6, style: BorderStyle.SINGLE, size: 4 } },
+              children: [
+                new TextRun({ text: `${c.numeral}    `, bold: true, size: 16, font: "Inter", color: "666666" }),
+                new TextRun({ text: `${c.title}
+`, bold: true, size: 16, font: "Inter", color: "0A0A0A" }),
+                new TextRun({ text: `       ${c.body}`, size: 15, font: "Inter", color: "333333" })
+              ]
+            })
+          ),
+          new Paragraph({
+            spacing: { before: 120, after: 140, line: 240 },
+            children: [new TextRun({ text: CLOSING_LINE, size: 16, font: "Inter", color: "262626" })]
+          }),
+          new Paragraph({
+            spacing: { after: 200 },
+            border: {
+              top: { color: "171717", space: 8, style: BorderStyle.SINGLE, size: 6 }
+            },
+            children: [
+              new TextRun({ text: "With respect and best regards,", size: 16, font: "Inter", color: "262626" })
+            ]
+          }),
+          new Paragraph({
+            spacing: { after: 20 },
+            children: [new TextRun({ text: founderName, bold: true, size: 20, font: "Inter", color: "0A0A0A" })]
+          }),
+          new Paragraph({
+            spacing: { after: 20 },
+            children: [new TextRun({ text: "Founder, Commonly", size: 16, font: "Inter", color: "666666" })]
+          }),
+          new Paragraph({
+            spacing: { after: 120 },
+            children: [new TextRun({ text: `${SITE_URL}  \xB7  ${BRAND_EMAIL}`, size: 15, font: "Inter", color: "666666" })]
+          }),
+          new Paragraph({
+            alignment: AlignmentType.CENTER,
+            border: {
+              top: { color: "D4D4D4", space: 6, style: BorderStyle.SINGLE, size: 4 }
+            },
+            children: [
+              new TextRun({ text: `${BRAND_NAME}   \xB7   ${SITE_URL}   \xB7   ${BRAND_EMAIL}`, size: 13, font: "Inter", color: "737373" })
+            ]
+          })
+        ]
+      }
+    ]
+  });
+  return Packer.toBuffer(doc);
+}
+
 // server.ts
 var __filename = fileURLToPath(import.meta.url);
 var __dirname = path2.dirname(__filename);
@@ -7640,6 +9029,56 @@ async function createServer() {
     res.setHeader("Content-Type", format === "png" ? "image/png" : "image/jpeg");
     res.setHeader("Content-Disposition", `attachment; filename="${fileName}"`);
     res.sendFile(target);
+  });
+  let cachedLogoBytes;
+  const getLetterLogoBytes = () => {
+    if (cachedLogoBytes) return cachedLogoBytes;
+    const candidates = [
+      path2.resolve(__dirname, "public", "commonly-logo-mark.png"),
+      path2.resolve(__dirname, "dist", "commonly-logo-mark.png")
+    ];
+    const target = candidates.find((p) => fs2.existsSync(p));
+    if (target) {
+      cachedLogoBytes = fs2.readFileSync(target);
+    }
+    return cachedLogoBytes;
+  };
+  app.get("/api/letter/pdf", async (req, res) => {
+    try {
+      const pdfBytes = await generateLetterPdfBytes({
+        founderName: typeof req.query.founder === "string" ? req.query.founder : void 0,
+        recipient: typeof req.query.to === "string" ? req.query.to : void 0,
+        salutation: typeof req.query.opening === "string" ? req.query.opening : void 0,
+        logoBytes: getLetterLogoBytes()
+      });
+      res.setHeader("Content-Type", "application/pdf");
+      res.setHeader("Content-Disposition", 'attachment; filename="commonly-official-letter.pdf"');
+      res.setHeader("Cache-Control", "no-store");
+      res.send(Buffer.from(pdfBytes));
+    } catch (err) {
+      console.error("Letter PDF generation error:", err);
+      res.status(500).json({ error: "Could not generate PDF letter." });
+    }
+  });
+  app.get("/api/letter/docx", async (req, res) => {
+    try {
+      const buffer = await generateLetterDocxBuffer({
+        founderName: typeof req.query.founder === "string" ? req.query.founder : void 0,
+        recipient: typeof req.query.to === "string" ? req.query.to : void 0,
+        salutation: typeof req.query.opening === "string" ? req.query.opening : void 0,
+        logoBytes: getLetterLogoBytes()
+      });
+      res.setHeader(
+        "Content-Type",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+      );
+      res.setHeader("Content-Disposition", 'attachment; filename="commonly-official-letter.docx"');
+      res.setHeader("Cache-Control", "no-store");
+      res.send(buffer);
+    } catch (err) {
+      console.error("Letter DOCX generation error:", err);
+      res.status(500).json({ error: "Could not generate DOCX letter." });
+    }
   });
   app.use((req, res, next) => {
     const rawOrigin = req.headers.origin;
@@ -8353,6 +9792,7 @@ Return up to 2 short, practical follow-up questions only if helpful to pre-fill 
     "/everyday-help",
     "/intro",
     "/poster",
+    "/letter",
     "/trust",
     "/auth"
   ]);
@@ -8399,6 +9839,7 @@ Return up to 2 short, practical follow-up questions only if helpful to pre-fill 
       const quickNavs = [
         { re: /^(open|go to|show|take me to)\s+(the\s+)?trust\s*center$/, route: "/trust", label: "Trust Center" },
         { re: /^(open|go to|show|take me to)\s+(the\s+)?(day\s*1\s*)?poster$/, route: "/poster", label: "Day 1 Poster" },
+        { re: /^(open|go to|show|take me to)\s+(the\s+)?(founder\s+)?letter$/, route: "/letter", label: "Founder Letter" },
         { re: /^(open|go to|show|take me to)\s+(the\s+)?workspace$/, route: "/workspace", label: "Document Workspace" },
         { re: /^(open|go to|show|take me to)\s+(the\s+)?forms?$/, route: "/forms", label: "Forms" },
         { re: /^(open|go to|show|take me to)\s+(the\s+)?calculators?$/, route: "/calculators", label: "Calculators" },

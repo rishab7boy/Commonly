@@ -730,8 +730,8 @@ async function createServer() {
     res.json({ status: 'ok', service: 'commonly-api' });
   });
 
-  // Direct attachment download for Building in Public posters (Day 01 / Day 02, PNG/JPG)
-  const ALLOWED_POSTERS = new Set(['day1', 'day2']);
+  // Direct attachment download for Building in Public posters (Day 01 / Day 02 / Day 04 / Day 05, PNG/JPG)
+  const ALLOWED_POSTERS = new Set(['day1', 'day2', 'day4', 'day5']);
   app.get('/api/posters/:day', (req, res) => {
     const day = String(req.params.day || '').toLowerCase();
     if (!ALLOWED_POSTERS.has(day)) {

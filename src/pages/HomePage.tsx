@@ -20,6 +20,7 @@ import {
   Wand2,
   X,
 } from 'lucide-react';
+import { CinematicReveal, usePointerSpotlight } from '../components/CinematicMotion';
 import { useSecurityAuth } from '../contexts/SecurityAuthContext';
 import {
   clearRecentTools,
@@ -307,6 +308,8 @@ export function HomePage({
   onToast,
 }: HomePageProps) {
   const { firebaseUser } = useSecurityAuth();
+  const heroSpotlight = usePointerSpotlight();
+  const cardSpotlight = usePointerSpotlight();
   const [query, setQuery] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [activeStageIdx, setActiveStageIdx] = useState(0);
@@ -370,22 +373,39 @@ export function HomePage({
   };
 
   return (
-    <div className="animate-fade-up">
-      {/* Hero Section: Original halftone crimson + cobalt aesthetic, zero photos */}
-      <section className="web-hero-bg relative overflow-hidden border-b-2 border-neutral-950 dark:border-neutral-800">
-        <div className="mx-auto max-w-6xl px-4 pt-14 pb-14 sm:px-6 sm:pt-20 sm:pb-16">
+    <div>
+      {/* Hero Section: Original halftone crimson + cobalt aesthetic with subtle cinematic lighting */}
+      <section
+        {...heroSpotlight}
+        className="web-hero-bg relative overflow-hidden border-b-2 border-neutral-950 dark:border-neutral-800"
+      >
+        {/* Subtle ambient atmospheric light drift (strictly behind content) */}
+        <div
+          aria-hidden="true"
+          className="cinematic-orb-a pointer-events-none absolute -top-32 -right-24 h-96 w-96 rounded-full bg-[#2563EB]/10 blur-3xl dark:bg-[#2563EB]/20"
+        />
+        <div
+          aria-hidden="true"
+          className="cinematic-orb-b pointer-events-none absolute -bottom-36 -left-24 h-80 w-80 rounded-full bg-[#E11D48]/8 blur-3xl dark:bg-[#E11D48]/18"
+        />
+        <div
+          aria-hidden="true"
+          className="cinematic-hero-spotlight pointer-events-none absolute inset-0"
+        />
+
+        <div className="relative z-10 mx-auto max-w-6xl px-4 pt-14 pb-14 sm:px-6 sm:pt-20 sm:pb-16">
           <div className="max-w-3xl space-y-5">
-            <p className="text-xs font-extrabold uppercase tracking-[0.14em] text-[#E11D48] dark:text-[#FB7185]">
+            <p className="cinematic-hero-step cinematic-hero-step-1 text-xs font-extrabold uppercase tracking-[0.14em] text-[#E11D48] dark:text-[#FB7185]">
               COMMONLY · UNIFIED WORKSPACE FOR TEAMS
             </p>
-            <h1 className="text-4xl font-bold tracking-tight text-neutral-950 sm:text-5xl md:text-[3.4rem] md:leading-[1.08] [text-wrap:balance] dark:text-white">
+            <h1 className="cinematic-hero-step cinematic-hero-step-2 text-4xl font-bold tracking-tight text-neutral-950 sm:text-5xl md:text-[3.4rem] md:leading-[1.08] [text-wrap:balance] dark:text-white">
               Know your risks. Fix them before they become incidents.
             </h1>
-            <p className="text-base leading-relaxed text-neutral-600 sm:text-lg dark:text-neutral-300">
+            <p className="cinematic-hero-step cinematic-hero-step-3 text-base leading-relaxed text-neutral-600 sm:text-lg dark:text-neutral-300">
               Commonly brings practical problem-solving into one place—helping companies discover and fix risks, monitor repositories, understand issues with AI, create documents, auto-fill forms, and run day-to-day workflows smoothly.
             </p>
 
-            <div className="flex flex-wrap items-center gap-3 pt-2">
+            <div className="cinematic-hero-step cinematic-hero-step-4 flex flex-wrap items-center gap-3 pt-2">
               <button
                 type="button"
                 onClick={() => onNavigateWithTab(firebaseUser ? '/security' : '/auth')}
@@ -406,9 +426,10 @@ export function HomePage({
               </button>
             </div>
 
-            {/* Integrated Task Finder with original crimson + cobalt glow shell */}
-            <div className="pt-4">
-              <form onSubmit={handleSubmit} className="search-glass-shell flex items-center gap-2 rounded-2xl p-2">
+            {/* Integrated Task Finder with focus shimmer rail */}
+            <div className="cinematic-hero-step cinematic-hero-step-5 pt-4">
+              <div className="cinematic-search-glow">
+              <form onSubmit={handleSubmit} className="search-glass-shell relative z-10 flex items-center gap-2 rounded-2xl p-2">
                 <Search className="ml-2.5 h-4 w-4 shrink-0 text-[#1D4ED8] dark:text-[#60A5FA]" aria-hidden="true" />
                 <input
                   type="text"
@@ -434,6 +455,7 @@ export function HomePage({
                   <span>{isSearching ? 'Routing...' : 'Find Tool'}</span>
                 </button>
               </form>
+              </div>
 
               {error && (
                 <p className="mt-2 text-xs font-semibold text-[#E11D48] dark:text-[#FB7185]">
@@ -531,6 +553,7 @@ export function HomePage({
       )}
 
       {/* Interactive 6-Stage Lifecycle Switcher */}
+      <CinematicReveal>
       <section className="mx-auto max-w-6xl px-4 py-14 sm:px-6">
         <div className="max-w-2xl space-y-2">
           <p className="text-xs font-extrabold uppercase tracking-wider text-[#1D4ED8] dark:text-[#60A5FA]">
@@ -616,10 +639,11 @@ export function HomePage({
           </div>
         </div>
       </section>
+      </CinematicReveal>
 
       {/* Filterable & Pinnable Platform Modules */}
       <section className="border-t border-neutral-200 bg-neutral-50 dark:border-neutral-800 dark:bg-[#0C1220]">
-        <div className="mx-auto max-w-6xl px-4 py-14 sm:px-6">
+        <CinematicReveal className="mx-auto max-w-6xl px-4 py-14 sm:px-6">
           <div className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
             <div className="max-w-2xl space-y-2">
               <p className="text-xs font-extrabold uppercase tracking-wider text-[#E11D48] dark:text-[#FB7185]">
@@ -703,7 +727,8 @@ export function HomePage({
                 return (
                   <article
                     key={mod.id}
-                    className="cartoon-card flex flex-col justify-between rounded-2xl border border-neutral-300 bg-white p-6 dark:border-neutral-700 dark:bg-[#0F172A]"
+                    {...cardSpotlight}
+                    className="cartoon-card cinematic-card-sheen flex flex-col justify-between rounded-2xl border border-neutral-300 bg-white p-6 dark:border-neutral-700 dark:bg-[#0F172A]"
                   >
                     <div className="space-y-3">
                       <div className="flex items-center justify-between gap-2">
@@ -764,12 +789,12 @@ export function HomePage({
               </span>
             ))}
           </div>
-        </div>
+        </CinematicReveal>
       </section>
 
       {/* Final section: Watch Intro Video (preserved as requested) */}
       <section className="border-t border-neutral-200 bg-white dark:border-neutral-800 dark:bg-[#090D16]">
-        <div className="mx-auto flex max-w-6xl flex-col items-start justify-between gap-6 px-4 py-14 sm:flex-row sm:items-center sm:px-6">
+        <CinematicReveal className="mx-auto flex max-w-6xl flex-col items-start justify-between gap-6 px-4 py-14 sm:flex-row sm:items-center sm:px-6">
           <div className="max-w-xl space-y-2">
             <p className="font-mono text-xs font-semibold uppercase tracking-wider text-neutral-500 tabular-nums dark:text-neutral-400">
               42-second vertical intro
@@ -791,7 +816,7 @@ export function HomePage({
               <span>Watch intro video</span>
             </button>
           </div>
-        </div>
+        </CinematicReveal>
       </section>
     </div>
   );

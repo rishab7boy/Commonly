@@ -10,7 +10,6 @@ import {
   Mail,
   RefreshCw,
   Smartphone,
-  Sparkles,
   UserRound,
 } from 'lucide-react';
 import type { ConfirmationResult, RecaptchaVerifier } from 'firebase/auth';
@@ -19,8 +18,6 @@ import { useSecurityAuth } from '../../contexts/SecurityAuthContext';
 import {
   createPhoneRecaptcha,
   getFriendlyAuthError,
-  getPendingMagicLinkEmail,
-  isMagicLinkUrl,
   normalizePhoneE164,
   type FriendlyAuthError,
 } from '../../lib/firebase';
@@ -32,7 +29,7 @@ interface AuthPageProps {
 }
 
 type EmailMode = 'signin' | 'signup' | 'reset';
-type AuthMethodTab = 'password' | 'magic' | 'phone';
+type AuthMethodTab = 'password' | 'phone';
 
 function GoogleGlyph() {
   return (
@@ -76,26 +73,15 @@ function MicrosoftGlyph() {
   );
 }
 
-function AppleGlyph() {
-  return (
-    <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0 fill-current" aria-hidden="true">
-      <path d="M16.36 12.7c.02-2.06 1.68-3.05 1.76-3.1-.96-1.4-2.45-1.59-2.98-1.61-1.26-.13-2.47.74-3.11.74-.64 0-1.64-.72-2.69-.7-1.39.02-2.67.81-3.38 2.05-1.44 2.5-.37 6.2 1.03 8.23.69 1 1.51 2.12 2.58 2.08 1.04-.04 1.43-.67 2.68-.67 1.25 0 1.61.67 2.7.65 1.12-.02 1.82-1.01 2.5-2.02.79-1.15 1.11-2.27 1.13-2.33-.02-.01-2.2-.85-2.22-3.32ZM14.32 6.62c.57-.69.96-1.65.85-2.61-.82.03-1.82.55-2.41 1.24-.52.6-.98 1.58-.86 2.51.92.07 1.85-.46 2.42-1.14Z" />
-    </svg>
-  );
-}
-
 export function AuthPage({ onNavigate, onToast }: AuthPageProps) {
   const {
     firebaseUser,
     signInGoogle,
     signInGithub,
     signInMicrosoft,
-    signInApple,
     signInGuest,
     signInEmail,
     signUpEmail,
-    sendEmailMagicLink,
-    finishEmailMagicLink,
     startPhoneSignIn,
     sendResetEmail,
     refreshProfile,
@@ -109,11 +95,6 @@ export function AuthPage({ onNavigate, onToast }: AuthPageProps) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-
-  // Magic link states
-  const [magicEmail, setMagicEmail] = useState('');
-  const [magicSent, setMagicSent] = useState(false);
-  const [awaitingMagicEmailConfirm, setAwaitingMagicEmailConfirm] = useState(false);
 
   // Phone OTP states
   const [phoneCountryCode, setPhoneCountryCode] = useState('+91');
@@ -132,35 +113,6 @@ export function AuthPage({ onNavigate, onToast }: AuthPageProps) {
   const [localError, setLocalError] = useState<FriendlyAuthError | null>(null);
   const [resetSent, setResetSent] = useState(false);
   const [copiedDomain, setCopiedDomain] = useState(false);
-
-  // Auto-detect incoming passwordless email link
-  useEffect(() => {
-    if (!isMagicLinkUrl()) return;
-    const saved = getPendingMagicLinkEmail();
-    if (saved) {
-      setSubmitting(true);
-      setActiveProvider('magic');
-      void finishEmailMagicLink(saved)
-        .then(() => {
-          onToast('Signed in via email magic link.', 'success');
-        })
-        .catch((err) => {
-          const friendly = getFriendlyAuthError(err, 'Email Magic Link');
-          setLocalError(friendly);
-          setAwaitingMagicEmailConfirm(true);
-          setMethodTab('magic');
-          onToast(friendly.message, 'error');
-        })
-        .finally(() => {
-          setSubmitting(false);
-          setActiveProvider(null);
-        });
-    } else {
-      setMethodTab('magic');
-      setAwaitingMagicEmailConfirm(true);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   const destroyRecaptcha = () => {
     if (recaptchaRef.current) {
@@ -202,7 +154,6 @@ export function AuthPage({ onNavigate, onToast }: AuthPageProps) {
     setLocalError(null);
     clearAuthError();
     setResetSent(false);
-    setMagicSent(false);
   };
 
   const handleCopyDomain = async (domain: string) => {
@@ -217,7 +168,7 @@ export function AuthPage({ onNavigate, onToast }: AuthPageProps) {
   };
 
   const handleProvider = async (
-    key: 'google' | 'github' | 'microsoft' | 'apple' | 'guest',
+    key: 'google' | 'github' | 'microsoft' | 'guest',
     label: string,
     fn: () => Promise<void>
   ) => {
@@ -262,31 +213,6 @@ export function AuthPage({ onNavigate, onToast }: AuthPageProps) {
         err,
         mode === 'reset' ? 'Password reset' : 'Email & Password'
       );
-      setLocalError(friendly);
-      onToast(friendly.message, 'error');
-    } finally {
-      setSubmitting(false);
-      setActiveProvider(null);
-    }
-  };
-
-  const handleMagicLinkSubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    clearFeedback();
-    setSubmitting(true);
-    setActiveProvider('magic');
-    try {
-      if (awaitingMagicEmailConfirm) {
-        await finishEmailMagicLink(magicEmail);
-        setAwaitingMagicEmailConfirm(false);
-        onToast('Signed in via email magic link.', 'success');
-      } else {
-        await sendEmailMagicLink(magicEmail);
-        setMagicSent(true);
-        onToast('Magic sign-in link sent. Check your inbox.', 'success');
-      }
-    } catch (err) {
-      const friendly = getFriendlyAuthError(err, 'Email Magic Link');
       setLocalError(friendly);
       onToast(friendly.message, 'error');
     } finally {
@@ -477,7 +403,7 @@ export function AuthPage({ onNavigate, onToast }: AuthPageProps) {
           )}
 
           {/* One-click SSO providers */}
-          <div className="mt-5 grid grid-cols-2 gap-2">
+          <div className="mt-5 grid grid-cols-3 gap-2">
             <button
               type="button"
               disabled={submitting}
@@ -519,20 +445,6 @@ export function AuthPage({ onNavigate, onToast }: AuthPageProps) {
               )}
               <span>Microsoft</span>
             </button>
-
-            <button
-              type="button"
-              disabled={submitting}
-              onClick={() => void handleProvider('apple', 'Apple', signInApple)}
-              className={ssoBtnClass}
-            >
-              {activeProvider === 'apple' ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <AppleGlyph />
-              )}
-              <span>Apple</span>
-            </button>
           </div>
 
           <div className="my-5 flex items-center gap-3 text-[11px] font-medium text-neutral-400 dark:text-neutral-500">
@@ -542,11 +454,10 @@ export function AuthPage({ onNavigate, onToast }: AuthPageProps) {
           </div>
 
           {/* Sign-in method tabs */}
-          <div className="grid grid-cols-3 rounded-xl border border-neutral-200 bg-neutral-50 p-1 dark:border-neutral-800 dark:bg-neutral-900">
+          <div className="grid grid-cols-2 rounded-xl border border-neutral-200 bg-neutral-50 p-1 dark:border-neutral-800 dark:bg-neutral-900">
             {(
               [
                 { id: 'password', label: 'Email', icon: Mail },
-                { id: 'magic', label: 'Magic link', icon: Sparkles },
                 { id: 'phone', label: 'Phone SMS', icon: Smartphone },
               ] as const
             ).map((tab) => {
@@ -702,51 +613,7 @@ export function AuthPage({ onNavigate, onToast }: AuthPageProps) {
             </div>
           )}
 
-          {/* METHOD 2: Passwordless Email Magic Link */}
-          {methodTab === 'magic' && (
-            <form onSubmit={handleMagicLinkSubmit} className="mt-5 space-y-4">
-              <p className="text-xs leading-relaxed text-neutral-600 dark:text-neutral-400">
-                {awaitingMagicEmailConfirm
-                  ? 'Confirm the email address that received this link to finish signing in.'
-                  : 'We will email you a one-click link to sign in or create your account without a password.'}
-              </p>
-
-              <div>
-                <label
-                  htmlFor="auth-magic-email"
-                  className="block text-xs font-medium text-neutral-700 dark:text-neutral-300"
-                >
-                  Work email
-                </label>
-                <input
-                  id="auth-magic-email"
-                  type="email"
-                  required
-                  autoComplete="email"
-                  value={magicEmail}
-                  onChange={(e) => setMagicEmail(e.target.value)}
-                  placeholder="you@company.com"
-                  className={inputClass}
-                />
-              </div>
-
-              {magicSent && (
-                <p
-                  role="status"
-                  className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-200"
-                >
-                  Magic link sent to {magicEmail}. Open the email in this browser to sign in.
-                </p>
-              )}
-
-              <button type="submit" disabled={submitting} className={primaryBtnClass}>
-                {activeProvider === 'magic' && <Loader2 className="h-4 w-4 animate-spin" />}
-                <span>{awaitingMagicEmailConfirm ? 'Finish sign-in' : 'Send magic link'}</span>
-              </button>
-            </form>
-          )}
-
-          {/* METHOD 3: Phone Number SMS OTP */}
+          {/* METHOD 2: Phone Number SMS OTP */}
           {methodTab === 'phone' && (
             <div className="mt-5 space-y-4">
               {!confirmationResult ? (

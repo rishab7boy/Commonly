@@ -3,7 +3,7 @@ import { ArrowLeft, Check, Copy, Download, Loader2 } from 'lucide-react';
 import { getApiUrl } from '../lib/apiBase';
 import type { AppRoute } from '../types/commonly';
 
-type PosterDay = 'day2' | 'day1';
+type PosterDay = 'day5' | 'day4' | 'day2' | 'day1';
 
 interface PosterMeta {
   id: PosterDay;
@@ -18,6 +18,62 @@ interface PosterMeta {
 }
 
 const POSTERS: Record<PosterDay, PosterMeta> = {
+  day5: {
+    id: 'day5',
+    label: 'Day 05/30',
+    title: 'The “Overdue” Problem',
+    subtitle: 'Building in public · Redesigned to match Day 02 & Day 04',
+    src: '/commonly-day5-poster.png',
+    alt: 'Commonly Day 05/30 Building in Public poster — The Overdue Problem',
+    about:
+      'Day 05 shows how missed security deadlines quietly escalate from Day 0 to a customer-reported issue on Day 14. Rebuilt to match Day 02 and Day 04’s exact visual system: warm off-white dot-grid canvas, obsidian eyebrow pill, cobalt highlight on “still open.”, balanced 2-line subheading, vertical Day 0 → Day 3 → Day 14 connector, dark Commonly escalation banner, and an exact unclipped 30-segment progress bar on Day 05.',
+    highlights: [
+      'Matches the series header (“BUILDING IN PUBLIC · DAY 05/30”), obsidian eyebrow pill, and cobalt “still open.” highlight block.',
+      'Balances the subheading cleanly across two lines with zero orphan words.',
+      'Aligns all 30 progress segments symmetrically edge-to-edge with Days 1–4 in cobalt and Day 5 active in obsidian.',
+    ],
+    caption: `Due date: yesterday. Status: still open.
+
+Day 0: Due date passes. Nobody notices.
+Day 3: “We’ll do it Monday.”
+Day 14: A customer finds it first.
+
+Commonly tracks every due date. When a finding goes overdue, it is flagged and escalated by email or Slack.
+
+Day 05/30 building Commonly in public.
+Next up (Day 6): Who gets which alert?
+
+→ commonly.site
+#BuildingInPublic #AppSec #DevSecOps #Startup`,
+  },
+  day4: {
+    id: 'day4',
+    label: 'Day 04/30',
+    title: 'The “Owner” Problem',
+    subtitle: 'Building in public · Redesigned to match Day 02 & commonly.site',
+    src: '/commonly-day4-poster.png',
+    alt: 'Commonly Day 04/30 Building in Public poster — The Owner Problem',
+    about:
+      'Day 04 spotlights how unassigned security alerts bounce between Dev, Security, and Managers until no one fixes them. Rebuilt to match Day 02’s exact visual system: warm off-white dot-grid canvas, obsidian eyebrow pill, cobalt highlight on “nobody does.”, connected escalation flow, dark Commonly solution banner, and a clean, unclipped 30-day progress bar positioned accurately on Day 04.',
+    highlights: [
+      'Fixes top bar and eyebrow pill contrast to match Day 02 (“BUILDING IN PUBLIC · DAY 04/30” with cobalt 04).',
+      'Adds a vertical status connector through Dev → Security → Manager and replaces the plain dark summary with Commonly’s real solution banner.',
+      'Aligns all 30 progress segments symmetrically edge-to-edge with zero right-edge clipping and Day 04 active.',
+    ],
+    caption: `Everyone owns it. So nobody does.
+
+Dev: “I thought security had it.”
+Security: “I thought the dev had it.”
+Manager: “Wait, what alert?”
+
+In Commonly, every finding gets an owner and a due date. Overdue? It gets escalated by email or Slack.
+
+Day 04/30 building Commonly in public.
+Next up (Day 5): What happens when time runs out?
+
+→ commonly.site
+#BuildingInPublic #AppSec #DevSecOps #Startup`,
+  },
   day2: {
     id: 'day2',
     label: 'Day 02/30',
@@ -69,7 +125,7 @@ For the next 30 days I’m building Commonly in public—so every alert gets an 
 };
 
 export function PosterPage({ onNavigate }: { onNavigate: (route: AppRoute) => void }) {
-  const [selectedDay, setSelectedDay] = useState<PosterDay>('day2');
+  const [selectedDay, setSelectedDay] = useState<PosterDay>('day5');
   const [downloading, setDownloading] = useState<'png' | 'jpg' | null>(null);
   const [copiedCaption, setCopiedCaption] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -127,7 +183,7 @@ export function PosterPage({ onNavigate }: { onNavigate: (route: AppRoute) => vo
             aria-label="Select poster day"
             className="inline-flex rounded-xl border border-neutral-200 bg-neutral-100 p-1 dark:border-neutral-800 dark:bg-neutral-900"
           >
-            {(['day2', 'day1'] as const).map((day) => (
+            {(['day5', 'day4', 'day2', 'day1'] as const).map((day) => (
               <button
                 key={day}
                 type="button"

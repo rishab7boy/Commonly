@@ -86,6 +86,10 @@
     font-variant-numeric: tabular-nums;
   }
 
+  .portfolio-display {
+    font-family: 'Fraunces', Georgia, 'Times New Roman', serif;
+  }
+
   button:not(:disabled),
   a[href] {
     cursor: pointer;
@@ -665,5 +669,154 @@
   .problem-beam-rect-delayed {
     stroke-dasharray: none;
     opacity: 0.5;
+  }
+}
+
+/* ============================================================
+   Cinematic Motion System (compositor-only, reduced-motion safe)
+   ============================================================ */
+@keyframes cinematic-drift-a {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(38px, -24px, 0) scale(1.08);
+  }
+}
+
+@keyframes cinematic-drift-b {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(-32px, 26px, 0) scale(1.06);
+  }
+}
+
+@keyframes cinematic-rise {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 18px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.cinematic-orb-a {
+  animation: cinematic-drift-a 16s ease-in-out infinite;
+  will-change: transform;
+}
+
+.cinematic-orb-b {
+  animation: cinematic-drift-b 20s ease-in-out infinite;
+  will-change: transform;
+}
+
+.cinematic-hero-step {
+  animation: cinematic-rise 680ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.cinematic-hero-step-1 { animation-delay: 0ms; }
+.cinematic-hero-step-2 { animation-delay: 75ms; }
+.cinematic-hero-step-3 { animation-delay: 145ms; }
+.cinematic-hero-step-4 { animation-delay: 215ms; }
+.cinematic-hero-step-5 { animation-delay: 285ms; }
+
+.cinematic-hero-spotlight {
+  background: radial-gradient(
+    640px circle at var(--spot-x, 72%) var(--spot-y, 28%),
+    rgba(37, 99, 235, 0.09),
+    rgba(225, 29, 72, 0.04) 40%,
+    transparent 72%
+  );
+  transition: opacity 320ms ease;
+}
+
+.dark .cinematic-hero-spotlight {
+  background: radial-gradient(
+    680px circle at var(--spot-x, 72%) var(--spot-y, 28%),
+    rgba(59, 130, 246, 0.16),
+    rgba(225, 29, 72, 0.09) 42%,
+    transparent 74%
+  );
+}
+
+.cinematic-card-sheen {
+  position: relative;
+  overflow: hidden;
+}
+
+.cinematic-card-sheen::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    360px circle at var(--spot-x, 50%) var(--spot-y, 50%),
+    rgba(37, 99, 235, 0.08),
+    transparent 65%
+  );
+  transition: opacity 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.dark .cinematic-card-sheen::before {
+  background: radial-gradient(
+    380px circle at var(--spot-x, 50%) var(--spot-y, 50%),
+    rgba(96, 165, 250, 0.13),
+    transparent 65%
+  );
+}
+
+.cinematic-card-sheen:hover::before {
+  opacity: 1;
+}
+
+.cinematic-reveal {
+  opacity: 0;
+  transform: translate3d(0, 20px, 0);
+  transition: opacity 580ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 580ms cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: opacity, transform;
+}
+
+.cinematic-reveal.is-visible {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+}
+
+.cinematic-search-glow {
+  position: relative;
+}
+
+.cinematic-search-glow:focus-within::after {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  border-radius: 18px;
+  pointer-events: none;
+  background: linear-gradient(90deg, rgba(37, 99, 235, 0.45), rgba(225, 29, 72, 0.45), rgba(37, 99, 235, 0.45));
+  background-size: 200% 100%;
+  animation: search-border-shimmer 3s linear infinite;
+  z-index: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cinematic-orb-a,
+  .cinematic-orb-b,
+  .cinematic-hero-step,
+  .cinematic-search-glow:focus-within::after {
+    animation: none !important;
+  }
+  .cinematic-reveal {
+    opacity: 1 !important;
+    transform: none !important;
+    transition: none !important;
+  }
+  .cinematic-hero-spotlight,
+  .cinematic-card-sheen::before {
+    display: none !important;
   }
 }

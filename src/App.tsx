@@ -18,6 +18,7 @@ import { ResultsPage } from './pages/ResultsPage';
 import { ToolsPage } from './pages/ToolsPage';
 import { WorkspacePage } from './pages/WorkspacePage';
 import { LetterPage } from './pages/LetterPage';
+import { PortfolioPage } from './pages/PortfolioPage';
 import { PosterPage } from './pages/PosterPage';
 import { TrustPage } from './pages/TrustPage';
 import { AiAssistantPage } from './pages/security/AiAssistantPage';
@@ -59,6 +60,7 @@ const STATIC_ROUTES = new Set<string>([
   '/trust',
   '/poster',
   '/letter',
+  '/portfolio',
   '/auth',
   '/profile-setup',
   '/profile',
@@ -244,6 +246,19 @@ function AppInner() {
     return (
       <>
         <IntroVideoPage onOpenWebsite={() => navigate('/')} />
+        <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+      </>
+    );
+  }
+
+  if (route === '/portfolio') {
+    return (
+      <>
+        <PortfolioPage
+          theme={theme}
+          onToggleTheme={() => setTheme((prev) => (prev === 'light' ? 'dark' : 'light'))}
+          onToast={pushToast}
+        />
         <ToastContainer toasts={toasts} onDismiss={dismissToast} />
       </>
     );

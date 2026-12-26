@@ -16,6 +16,7 @@ export type AppRoute =
   | '/trust'
   | '/poster'
   | '/letter'
+  | '/portfolio'
   | '/auth'
   | '/profile-setup'
   | '/profile'

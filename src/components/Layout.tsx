@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { ArrowUpRight, Mail, Menu, Moon, Search, Sun, X } from 'lucide-react';
 import { BrandMark } from './BrandMark';
+import { ScrollProgressRail } from './CinematicMotion';
 import { UserAvatar } from './UserAvatar';
 import { getTranslations } from '../i18n/translations';
 import { useSecurityAuth } from '../contexts/SecurityAuthContext';
@@ -69,7 +70,7 @@ export function Layout({
         Skip to content
       </a>
 
-      <header className="sticky top-0 z-40 border-b border-neutral-200 bg-white dark:border-neutral-800 dark:bg-[#090D16]">
+      <header className="sticky top-0 z-40 border-b border-neutral-200 bg-white print:hidden dark:border-neutral-800 dark:bg-[#090D16]">
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
           {/* Zone 1: Brand icon + COMMONLY wordmark */}
           <button
@@ -236,13 +237,14 @@ export function Layout({
             </div>
           </nav>
         )}
+        <ScrollProgressRail />
       </header>
 
       <main id="main-content" className="flex-1">
         {children}
       </main>
 
-      <footer className="border-t border-neutral-200 bg-[#F7F7F5] transition-colors duration-200 dark:border-neutral-800 dark:bg-[#0B0F17]">
+      <footer className="border-t border-neutral-200 bg-[#F7F7F5] transition-colors duration-200 print:hidden dark:border-neutral-800 dark:bg-[#0B0F17]">
         <div className="mx-auto max-w-6xl px-4 py-12 sm:px-6">
           <div className="grid gap-10 md:grid-cols-12">
             <div className="space-y-3 md:col-span-5">

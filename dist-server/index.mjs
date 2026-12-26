@@ -9008,7 +9008,7 @@ async function createServer() {
   app.get("/healthz", (_req, res) => {
     res.json({ status: "ok", service: "commonly-api" });
   });
-  const ALLOWED_POSTERS = /* @__PURE__ */ new Set(["day1", "day2"]);
+  const ALLOWED_POSTERS = /* @__PURE__ */ new Set(["day1", "day2", "day4", "day5"]);
   app.get("/api/posters/:day", (req, res) => {
     const day = String(req.params.day || "").toLowerCase();
     if (!ALLOWED_POSTERS.has(day)) {

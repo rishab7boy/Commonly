@@ -2,7 +2,7 @@ import type { Request, Response, NextFunction } from 'express';
 import type { DecodedIdToken } from 'firebase-admin/auth';
 import { and, eq } from 'drizzle-orm';
 import { adminAuth } from '../lib/firebase-admin.ts';
-import { db, withDbRetry } from '../db/index.ts';
+import { db, isTransientDbError, withDbRetry } from '../db/index.ts';
 import { organisationMemberships, organisations, users } from '../db/schema.ts';
 
 export interface AuthContext {
@@ -189,6 +189,14 @@ export const requireAuth = async (
     next();
   } catch (error) {
     console.error('Error syncing authenticated user profile:', error);
+    if (isTransientDbError(error)) {
+      res.setHeader('Retry-After', '2');
+      res.status(503).json({
+        error: 'Workspace database is waking up. Please wait a few seconds and retry.',
+        retryable: true,
+      });
+      return;
+    }
     res.status(500).json({ error: 'Signed in, but could not load your workspace profile right now. Please retry.' });
   }
 };

@@ -3,7 +3,7 @@ import { ArrowLeft, Check, Copy, Download, Loader2 } from 'lucide-react';
 import { getApiUrl } from '../lib/apiBase';
 import type { AppRoute } from '../types/commonly';
 
-type PosterDay = 'day5' | 'day4' | 'day2' | 'day1';
+type PosterDay = 'day6' | 'day5' | 'day4' | 'day2' | 'day1';
 
 interface PosterMeta {
   id: PosterDay;
@@ -18,6 +18,34 @@ interface PosterMeta {
 }
 
 const POSTERS: Record<PosterDay, PosterMeta> = {
+  day6: {
+    id: 'day6',
+    label: 'Day 06/30',
+    title: 'The “Routing” Problem',
+    subtitle: 'Building in public · Redesigned to match Day 02–05',
+    src: '/commonly-day6-poster.png',
+    alt: 'Commonly Day 06/30 Building in Public poster — The Routing Problem',
+    about:
+      'Day 06 highlights how security alerts routed to the wrong person turn into noise. Rebuilt to match the exact Day 02–05 visual system: warm off-white dot-grid canvas, uppercase series header with cobalt “06”, obsidian eyebrow pill, cobalt highlight on “Wrong person.”, cobalt-topped card with vertical status connector, midnight “COMMONLY · ASSIGN” banner with checkmark, and an exact unclipped 30-segment progress bar on Day 06.',
+    highlights: [
+      'Matches the series header (“BUILDING IN PUBLIC · DAY 06/30”), dark obsidian eyebrow pill, and cobalt highlight block on “Wrong person.”',
+      'Rebuilds the card with a cobalt top accent bar, vertical routing connector dots, and the midnight “COMMONLY · ASSIGN” banner with checkmark.',
+      'Aligns all 30 progress segments symmetrically edge-to-edge with Days 1–5 in cobalt and Day 6 active in obsidian.',
+    ],
+    caption: `Right alert. Wrong person.
+
+Server config problem → To: The designer
+Leaked secret → To: On holiday
+Login bug → To: The intern
+
+An alert sent to the wrong person is just noise. In Commonly, every finding gets one named owner. Comments in one place.
+
+Day 06/30 building Commonly in public.
+Next up (Day 7): One week, what I learned.
+
+→ commonly.site
+#BuildingInPublic #AppSec #DevSecOps #Startup`,
+  },
   day5: {
     id: 'day5',
     label: 'Day 05/30',
@@ -125,7 +153,7 @@ For the next 30 days I’m building Commonly in public—so every alert gets an 
 };
 
 export function PosterPage({ onNavigate }: { onNavigate: (route: AppRoute) => void }) {
-  const [selectedDay, setSelectedDay] = useState<PosterDay>('day5');
+  const [selectedDay, setSelectedDay] = useState<PosterDay>('day6');
   const [downloading, setDownloading] = useState<'png' | 'jpg' | null>(null);
   const [copiedCaption, setCopiedCaption] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -183,7 +211,7 @@ export function PosterPage({ onNavigate }: { onNavigate: (route: AppRoute) => vo
             aria-label="Select poster day"
             className="inline-flex rounded-xl border border-neutral-200 bg-neutral-100 p-1 dark:border-neutral-800 dark:bg-neutral-900"
           >
-            {(['day5', 'day4', 'day2', 'day1'] as const).map((day) => (
+            {(['day6', 'day5', 'day4', 'day2', 'day1'] as const).map((day) => (
               <button
                 key={day}
                 type="button"

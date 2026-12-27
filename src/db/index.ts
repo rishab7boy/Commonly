@@ -12,17 +12,25 @@ const TRANSIENT_PG_CODES = new Set([
   'ETIMEDOUT',
   'ENOENT',
   'ECONNREFUSED',
+  'EAGAIN',
+  'EAI_AGAIN',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
   '57P01', // admin_shutdown
   '57P02', // crash_shutdown
   '57P03', // cannot_connect_now
+  '57P04', // database_dropped / restarting transition
   '08000', // connection_exception
   '08001', // sqlclient_unable_to_establish_sqlconnection
   '08003', // connection_does_not_exist
   '08004', // sqlserver_rejected_establishment_of_sqlconnection
   '08006', // connection_failure
+  '08007', // transaction_resolution_unknown
+  '40001', // serialization_failure
+  '40P01', // deadlock_detected
 ]);
 
-function isTransientDbError(err: unknown): boolean {
+export function isTransientDbError(err: unknown): boolean {
   if (!err || typeof err !== 'object') return false;
   const rec = err as { code?: unknown; message?: unknown; cause?: unknown };
   const code = typeof rec.code === 'string' ? rec.code : '';
@@ -31,10 +39,23 @@ function isTransientDbError(err: unknown): boolean {
   const msg = typeof rec.message === 'string' ? rec.message.toLowerCase() : '';
   if (
     msg.includes('connection terminated') ||
+    msg.includes('connection closed') ||
+    msg.includes('server closed the connection') ||
     msg.includes('timeout expired') ||
+    msg.includes('query read timeout') ||
     msg.includes('connection error') ||
-    msg.includes('econnreset') ||
+    msg.includes('could not connect') ||
+    msg.includes('failed to connect') ||
+    msg.includes('starting up') ||
+    msg.includes('shutting down') ||
+    msg.includes('recovery mode') ||
     msg.includes('cannot connect now') ||
+    msg.includes('no such file') ||
+    msg.includes('broken pipe') ||
+    msg.includes('econnreset') ||
+    msg.includes('econnrefused') ||
+    msg.includes('eagain') ||
+    msg.includes('enoent') ||
     msg.includes('socket')
   ) {
     return true;
@@ -52,7 +73,9 @@ export const createPool = () => {
       database: process.env['SQL_DB_NAME'],
       max: 10,
       idleTimeoutMillis: 10000,
-      connectionTimeoutMillis: 20000,
+      connectionTimeoutMillis: 25000,
+      query_timeout: 20000,
+      statement_timeout: 20000,
       keepAlive: true,
       keepAliveInitialDelayMillis: 10000,
       allowExitOnIdle: true,
@@ -74,7 +97,9 @@ export const createPool = () => {
   return global._postgresPool;
 };
 
-export async function withDbRetry<T>(fn: () => Promise<T>, retries = 2): Promise<T> {
+const RETRY_DELAYS_MS = [400, 800, 1500, 2500, 3500];
+
+export async function withDbRetry<T>(fn: () => Promise<T>, retries = 4): Promise<T> {
   let lastErr: unknown;
   for (let attempt = 0; attempt <= retries; attempt++) {
     try {
@@ -82,7 +107,8 @@ export async function withDbRetry<T>(fn: () => Promise<T>, retries = 2): Promise
     } catch (err) {
       lastErr = err;
       if (attempt < retries && isTransientDbError(err)) {
-        await new Promise((resolve) => setTimeout(resolve, 350 * (attempt + 1)));
+        const delay = RETRY_DELAYS_MS[Math.min(attempt, RETRY_DELAYS_MS.length - 1)];
+        await new Promise((resolve) => setTimeout(resolve, delay));
         continue;
       }
       throw err;

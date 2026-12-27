@@ -1,6 +1,6 @@
 import express, { Router } from 'express';
 import { and, desc, eq } from 'drizzle-orm';
-import { db, withDbRetry } from '../db/index.ts';
+import { db, isTransientDbError, withDbRetry } from '../db/index.ts';
 import {
   acceptedRisks,
   auditLogs,
@@ -262,6 +262,14 @@ export function createSecurityApiRouter(): Router {
       });
     } catch (error) {
       console.error('Error loading /api/security/me:', error);
+      if (isTransientDbError(error)) {
+        res.setHeader('Retry-After', '2');
+        res.status(503).json({
+          error: 'Workspace database is waking up. Please wait a few seconds and retry.',
+          retryable: true,
+        });
+        return;
+      }
       res.status(500).json({ error: 'Signed in, but could not load your workspace profile right now. Please retry.' });
     }
   });

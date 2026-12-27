@@ -152,15 +152,17 @@ export function SecurityAuthProvider({ children }: { children: ReactNode }) {
     setAuthError(null);
     try {
       let lastErr: Error | null = null;
-      for (let attempt = 0; attempt < 3; attempt++) {
+      const maxAttempts = 4;
+      for (let attempt = 0; attempt < maxAttempts; attempt++) {
         try {
           const res = await authFetch('/api/security/me');
           if (!res.ok) {
             const body = await res.json().catch(() => ({}));
             const err = new Error(body.error || 'Could not load workspace profile.');
-            if (res.status >= 500 && attempt < 2) {
+            const isRetryable = res.status >= 500 || body.retryable === true;
+            if (isRetryable && attempt < maxAttempts - 1) {
               lastErr = err;
-              await new Promise((resolve) => setTimeout(resolve, 900 * (attempt + 1)));
+              await new Promise((resolve) => setTimeout(resolve, 1000 * (attempt + 1)));
               continue;
             }
             throw err;
@@ -195,8 +197,8 @@ export function SecurityAuthProvider({ children }: { children: ReactNode }) {
           const normalized = err instanceof Error ? err : new Error('Workspace sync error.');
           lastErr = normalized;
           const isNetwork = normalized.name === 'TypeError' || /failed to fetch|network/i.test(normalized.message);
-          if (isNetwork && attempt < 2) {
-            await new Promise((resolve) => setTimeout(resolve, 900 * (attempt + 1)));
+          if (isNetwork && attempt < maxAttempts - 1) {
+            await new Promise((resolve) => setTimeout(resolve, 1000 * (attempt + 1)));
             continue;
           }
           throw normalized;

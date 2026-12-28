@@ -552,7 +552,6 @@ export async function runCommonlyAgent(params: {
             userId: params.userId,
             userEmail: params.userEmail,
             trigger: 'manual',
-            githubToken: params.githubToken,
           });
 
           if (job.status === 'failed') {
@@ -634,7 +633,6 @@ export async function runCommonlyAgent(params: {
             userId: params.userId,
             userEmail: params.userEmail,
             trigger: 'manual',
-            githubToken: params.githubToken,
           });
           if (job.status === 'failed') {
             recordAction(name, `Scan failed for ${repoRow.fullName}`, 'error', job.errorMessage || 'Scan failed');

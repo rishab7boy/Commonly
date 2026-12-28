@@ -63,16 +63,16 @@ export function extractGithubAccessToken(cred: UserCredential): string | null {
 }
 
 /**
- * Prompts GitHub OAuth to grant access to repositories (in-memory only, never saved to storage or DB).
- * Uses `repo` when includePrivate is true (GitHub's classic scope required to read private repos).
+ * Prompts GitHub OAuth sign-in / re-auth using ONLY read-only identity scopes (`read:user`, `user:email`).
+ * Classic `repo` and `public_repo` scopes grant write access and have been intentionally removed.
+ * Private repository access will use a read-only GitHub App (Contents: read, Metadata: read).
  */
 export async function authorizeGithubReposPopup(
-  includePrivate = true
+  _includePrivate = false
 ): Promise<{ user: User; accessToken: string | null }> {
   const provider = new GithubAuthProvider();
   provider.addScope('read:user');
   provider.addScope('user:email');
-  provider.addScope(includePrivate ? 'repo' : 'public_repo');
   const current = auth.currentUser;
   const hasGithubLinked = Boolean(current?.providerData.some((p) => p.providerId === 'github.com'));
   const cred =

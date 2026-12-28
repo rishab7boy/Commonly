@@ -5,6 +5,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
 import { createGitHubWebhookRouter, createSecurityApiRouter } from './src/routes/securityRoutes.ts';
+import { defaultFairUseLimiter } from './src/middleware/rateLimit.ts';
 import {
   generateLetterDocxBuffer,
   generateLetterPdfBytes,
@@ -697,7 +698,10 @@ function localExplainBill(text: string, note?: string) {
 async function createServer() {
   const app = express();
   app.disable('x-powered-by');
-  app.set('trust proxy', 1);
+  const rawTrustProxy = Number.parseInt(String(process.env.TRUST_PROXY_HOPS ?? '1').trim(), 10);
+  const trustProxyHops =
+    Number.isFinite(rawTrustProxy) && rawTrustProxy >= 0 && rawTrustProxy <= 5 ? rawTrustProxy : 1;
+  app.set('trust proxy', trustProxyHops);
 
   // Security headers (iframe-compatible for AI Studio preview)
   app.use((_req, res, next) => {
@@ -730,8 +734,8 @@ async function createServer() {
     res.json({ status: 'ok', service: 'commonly-api' });
   });
 
-  // Direct attachment download for Building in Public posters (Day 01 / Day 02 / Day 04 / Day 05 / Day 06, PNG/JPG)
-  const ALLOWED_POSTERS = new Set(['day1', 'day2', 'day4', 'day5', 'day6']);
+  // Direct attachment download for Building in Public posters (Day 01 / Day 02 / Day 04 / Day 05 / Day 06 / Day 07, PNG/JPG)
+  const ALLOWED_POSTERS = new Set(['day1', 'day2', 'day4', 'day5', 'day6', 'day7']);
   app.get('/api/posters/:day', (req, res) => {
     const day = String(req.params.day || '').toLowerCase();
     if (!ALLOWED_POSTERS.has(day)) {
@@ -839,11 +843,11 @@ async function createServer() {
     next();
   });
 
-  // Lightweight sliding-window API rate limiter (stricter limit on AI routes)
+  // Lightweight sliding-window API rate limiter (public AI routes enforce per-IP + global daily cap;
+  // authenticated /api/security/assistant* routes enforce user + org + global daily caps after requireAuth)
   const rateHits = new Map<string, number[]>();
-  const aiRateHits = new Map<string, number[]>();
-  const AI_ROUTE_PATTERN = /^\/api\/(problem-finder|explain-bill|explain-pdf-fields|company-draft|auto-fill-form|assistant\/chat|security\/assistant)\b/;
-  app.use('/api', (req, res, next) => {
+  const PUBLIC_AI_ROUTE_PATTERN = /^\/api\/(problem-finder|explain-bill|explain-pdf-fields|company-draft|auto-fill-form|assistant\/chat)\b/;
+  app.use('/api', async (req, res, next) => {
     const key = req.ip || 'unknown';
     const now = Date.now();
     const recent = (rateHits.get(key) ?? []).filter((t) => now - t < 60_000);
@@ -855,15 +859,16 @@ async function createServer() {
     rateHits.set(key, recent);
     if (rateHits.size > 5000) rateHits.clear();
 
-    if (AI_ROUTE_PATTERN.test(req.originalUrl)) {
-      const aiRecent = (aiRateHits.get(key) ?? []).filter((t) => now - t < 60_000);
-      if (aiRecent.length >= 25) {
-        res.status(429).json({ error: 'Too many AI requests. Please wait a minute and try again.' });
+    if (PUBLIC_AI_ROUTE_PATTERN.test(req.originalUrl)) {
+      const outcome = await defaultFairUseLimiter.consumeAiQuota({ ip: key });
+      if (!outcome.allowed) {
+        res.setHeader('Retry-After', String(outcome.retryAfterSeconds));
+        res.status(429).json({
+          error: outcome.reason || 'Too many AI requests. Please wait a minute and try again.',
+          limitScope: outcome.scope,
+        });
         return;
       }
-      aiRecent.push(now);
-      aiRateHits.set(key, aiRecent);
-      if (aiRateHits.size > 5000) aiRateHits.clear();
     }
     next();
   });

@@ -66,11 +66,23 @@ export function isTransientDbError(err: unknown): boolean {
 
 export const createPool = () => {
   if (!global._postgresPool) {
+    const connectionString = process.env['DATABASE_URL']?.trim();
+    const rawHost = process.env['SQL_HOST']?.trim();
+    const isUnixSocket = Boolean(rawHost && rawHost.startsWith('/'));
+    const rawPort = Number.parseInt(String(process.env['SQL_PORT'] ?? '').trim(), 10);
+    const useSsl = !isUnixSocket && process.env['SQL_SSL']?.trim().toLowerCase() === 'true';
+
     global._postgresPool = new Pool({
-      host: process.env['SQL_HOST'],
-      user: process.env['SQL_USER'],
-      password: process.env['SQL_PASSWORD'],
-      database: process.env['SQL_DB_NAME'],
+      ...(connectionString
+        ? { connectionString }
+        : {
+            host: rawHost,
+            ...(Number.isFinite(rawPort) && rawPort > 0 ? { port: rawPort } : {}),
+            user: process.env['SQL_USER'],
+            password: process.env['SQL_PASSWORD'],
+            database: process.env['SQL_DB_NAME'],
+          }),
+      ...(useSsl ? { ssl: { rejectUnauthorized: true } } : {}),
       max: 10,
       idleTimeoutMillis: 10000,
       connectionTimeoutMillis: 25000,

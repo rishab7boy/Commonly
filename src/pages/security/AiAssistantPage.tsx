@@ -178,7 +178,6 @@ export function AiAssistantPage({
         body: JSON.stringify({
           currentRoute: '/security/assistant',
           messages: nextMessages.slice(-12).map((m) => ({ role: m.role, text: m.text })),
-          ...(githubAccessToken ? { githubToken: githubAccessToken } : {}),
           ...(githubUserId ? { githubUserId } : {}),
         }),
       });

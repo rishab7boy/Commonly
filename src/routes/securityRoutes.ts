@@ -1,12 +1,15 @@
 import express, { Router } from 'express';
-import { and, desc, eq } from 'drizzle-orm';
+import { randomBytes } from 'node:crypto';
+import { and, desc, eq, gt, isNull, sql } from 'drizzle-orm';
 import { db, isTransientDbError, withDbRetry } from '../db/index.ts';
 import {
   acceptedRisks,
   auditLogs,
   findingAssignments,
   findingComments,
+  findingOccurrences,
   githubInstallations,
+  githubOauthStates,
   notifications,
   organisationMemberships,
   organisations,
@@ -15,6 +18,7 @@ import {
   scanJobs,
   securityFindings,
   users,
+  webhookDeliveries,
 } from '../db/schema.ts';
 import {
   normalizeWorkspaceRole,
@@ -26,6 +30,7 @@ import {
   type AuthRequest,
 } from '../middleware/auth.ts';
 import { registerEnterpriseRoutes } from './enterpriseRoutes.ts';
+import { createAiQuotaMiddleware, defaultFairUseLimiter } from '../middleware/rateLimit.ts';
 import {
   AiUnavailableError,
   askSecurityAssistant,
@@ -33,9 +38,18 @@ import {
 } from '../services/security/aiAssistantService.ts';
 import { runCommonlyAgent } from '../services/security/commonlyAgentService.ts';
 import {
+  evaluateInstallationClaim,
+  exchangeGitHubAppCodeForUserToken,
   getGitHubAppConfig,
+  getGitHubInstallationToken,
+  isDefaultBranchPush,
+  listUserAccessibleInstallations,
+  listUserInstallationRepositories,
+  signOAuthStateToken,
   verifyGitHubWebhookSignature,
+  verifySignedOAuthStateToken,
 } from '../services/security/githubService.ts';
+import { fetchOwnerSuggestionFromGitHub } from '../services/security/ownerSuggestion.ts';
 import {
   detectScannerBinaries,
   type RepoScanContext,
@@ -48,7 +62,6 @@ import {
 } from '../services/security/emailService.ts';
 import {
   buildAndSaveReport,
-  connectGitHubInstallationForOrg,
   createWorkspaceForUser,
   executeDemoScanForRepo,
   getDashboardOverview,
@@ -69,22 +82,242 @@ function parseIntId(raw: unknown): number | null {
   return null;
 }
 
+function getRepositoriesRedirectBase(): string {
+  const configured = (process.env.FRONTEND_URL || process.env.APP_URL || '').trim().replace(/\/+$/, '');
+  if (configured && /^https?:\/\//i.test(configured)) {
+    return `${configured}/security/repositories`;
+  }
+  return '/security/repositories';
+}
+
 export function createGitHubWebhookRouter(): Router {
   const router = Router();
+
+  // Verified GitHub App OAuth callback — links ONLY after checking signed single-use state,
+  // workspace admin role, user access to installation_id, and /user/installations/{id}/repositories.
+  router.get('/callback', async (req, res) => {
+    const redirectBase = getRepositoriesRedirectBase();
+    const redirectWith = (status: string, extra?: Record<string, string>) => {
+      const qs = new URLSearchParams({ github: status, ...(extra ?? {}) });
+      res.redirect(302, `${redirectBase}?${qs.toString()}`);
+    };
+
+    const rawState = typeof req.query.state === 'string' ? req.query.state.trim() : '';
+    const code = typeof req.query.code === 'string' ? req.query.code.trim() : '';
+    const requestedInstallId =
+      typeof req.query.installation_id === 'string' ? req.query.installation_id.trim() : '';
+
+    if (!rawState || !code) {
+      redirectWith('verify_required');
+      return;
+    }
+
+    const parsedState = verifySignedOAuthStateToken(rawState);
+    if (!parsedState) {
+      redirectWith('verify_required');
+      return;
+    }
+
+    try {
+      // Atomically consume single-use state nonce bound to userId and orgId (must be unexpired & unused)
+      const [consumed] = await db
+        .update(githubOauthStates)
+        .set({ usedAt: new Date() })
+        .where(
+          and(
+            eq(githubOauthStates.nonce, parsedState.nonce),
+            eq(githubOauthStates.userId, parsedState.userId),
+            eq(githubOauthStates.orgId, parsedState.orgId),
+            isNull(githubOauthStates.usedAt),
+            gt(githubOauthStates.expiresAt, new Date())
+          )
+        )
+        .returning();
+
+      if (!consumed) {
+        redirectWith('verify_required');
+        return;
+      }
+
+      // Verify caller is still an active workspace admin
+      const [membership] = await db
+        .select({ role: organisationMemberships.role, status: organisationMemberships.status })
+        .from(organisationMemberships)
+        .where(
+          and(
+            eq(organisationMemberships.orgId, parsedState.orgId),
+            eq(organisationMemberships.userId, parsedState.userId),
+            eq(organisationMemberships.status, 'active')
+          )
+        )
+        .limit(1);
+
+      const callerRole = normalizeWorkspaceRole(membership?.role);
+      if (!membership || callerRole !== 'admin') {
+        redirectWith('forbidden');
+        return;
+      }
+
+      // Exchange code for short-lived in-memory user-to-server token (never stored or logged)
+      const userToken = await exchangeGitHubAppCodeForUserToken(code);
+      const accessible = await listUserAccessibleInstallations(userToken);
+
+      const targetInstallId =
+        requestedInstallId && /^\d+$/.test(requestedInstallId)
+          ? requestedInstallId
+          : accessible.length === 1
+            ? accessible[0].id
+            : '';
+
+      if (!targetInstallId) {
+        redirectWith('verify_required');
+        return;
+      }
+
+      const [existingOwner] = await db
+        .select({ id: githubInstallations.id, orgId: githubInstallations.orgId })
+        .from(githubInstallations)
+        .where(
+          and(
+            eq(githubInstallations.installationId, targetInstallId),
+            eq(githubInstallations.isDemo, false)
+          )
+        )
+        .limit(1);
+
+      const claim = evaluateInstallationClaim({
+        callerRole,
+        installationId: targetInstallId,
+        accessibleInstallationIds: accessible.map((a) => a.id),
+        existingOwnerOrgId: existingOwner?.orgId ?? null,
+        callerOrgId: parsedState.orgId,
+      });
+      if (!claim.allowed) {
+        redirectWith(
+          existingOwner && existingOwner.orgId !== parsedState.orgId ? 'already_claimed' : 'verify_required'
+        );
+        return;
+      }
+
+      const instMeta = accessible.find((a) => a.id === targetInstallId)!;
+      // Link ONLY repositories returned by /user/installations/{id}/repositories for this user
+      const allowedRepos = await listUserInstallationRepositories(userToken, targetInstallId);
+
+      const [savedInst] = await db
+        .insert(githubInstallations)
+        .values({
+          orgId: parsedState.orgId,
+          installationId: targetInstallId,
+          accountLogin: instMeta.accountLogin,
+          accountType: instMeta.accountType,
+          permissionsJson: JSON.stringify(instMeta.permissions || { contents: 'read', metadata: 'read' }),
+          status: 'connected',
+          isDemo: false,
+          connectedByUserId: parsedState.userId,
+        })
+        .onConflictDoUpdate({
+          target: githubInstallations.installationId,
+          targetWhere: sql`${githubInstallations.isDemo} = false`,
+          set: {
+            accountLogin: instMeta.accountLogin,
+            accountType: instMeta.accountType,
+            permissionsJson: JSON.stringify(instMeta.permissions || { contents: 'read', metadata: 'read' }),
+            status: 'connected',
+            updatedAt: new Date(),
+          },
+          setWhere: eq(githubInstallations.orgId, parsedState.orgId),
+        })
+        .returning();
+
+      if (!savedInst || savedInst.orgId !== parsedState.orgId) {
+        redirectWith('already_claimed');
+        return;
+      }
+
+      for (const r of allowedRepos) {
+        await db
+          .insert(repositories)
+          .values({
+            orgId: parsedState.orgId,
+            installationId: savedInst.id,
+            name: r.name,
+            fullName: r.fullName,
+            defaultBranch: r.defaultBranch,
+            visibility: r.visibility,
+            environment: 'production',
+            internetExposed: r.visibility === 'public',
+            businessCriticality: 'high',
+            isDemo: false,
+            status: 'active',
+          })
+          .onConflictDoUpdate({
+            target: [repositories.orgId, repositories.fullName],
+            set: {
+              installationId: savedInst.id,
+              defaultBranch: r.defaultBranch,
+              visibility: r.visibility,
+              status: 'active',
+              isDemo: false,
+              updatedAt: new Date(),
+            },
+          });
+      }
+
+      await logAuditEvent({
+        orgId: parsedState.orgId,
+        actorUserId: parsedState.userId,
+        actorEmail: 'github-app-oauth',
+        action: 'github.installation_connected',
+        resourceType: 'github_installation',
+        resourceId: savedInst.id,
+        details: {
+          installationId: targetInstallId,
+          accountLogin: instMeta.accountLogin,
+          repoCount: allowedRepos.length,
+        },
+      });
+
+      redirectWith('connected', { count: String(allowedRepos.length) });
+    } catch {
+      redirectWith('error');
+    }
+  });
 
   router.post(
     '/webhook',
     express.raw({ type: 'application/json', limit: '512kb' }),
     async (req, res) => {
       const sig = req.header('x-hub-signature-256');
-      const rawBody = Buffer.isBuffer(req.body) ? req.body : Buffer.from(JSON.stringify(req.body ?? {}));
+      if (!Buffer.isBuffer(req.body)) {
+        res.status(400).json({ error: 'Raw JSON webhook body is required for signature verification.' });
+        return;
+      }
+      const rawBody = req.body;
 
       if (!verifyGitHubWebhookSignature(rawBody, sig)) {
         res.status(401).json({ error: 'Invalid or missing GitHub webhook signature.' });
         return;
       }
 
+      const deliveryId = sanitizePlainText(req.header('x-github-delivery'), 100);
+      if (!deliveryId) {
+        res.status(400).json({ error: 'Missing X-GitHub-Delivery header.' });
+        return;
+      }
+
       const event = sanitizePlainText(req.header('x-github-event'), 60);
+
+      // Ignore duplicate deliveries already completely processed
+      const [existingDelivery] = await db
+        .select({ deliveryId: webhookDeliveries.deliveryId })
+        .from(webhookDeliveries)
+        .where(eq(webhookDeliveries.deliveryId, deliveryId))
+        .limit(1);
+      if (existingDelivery) {
+        res.json({ received: true, duplicate: true, event });
+        return;
+      }
+
       let payload: Record<string, unknown> = {};
       try {
         payload = JSON.parse(rawBody.toString('utf8'));
@@ -93,67 +326,166 @@ export function createGitHubWebhookRouter(): Router {
         return;
       }
 
-      const installationObj = payload.installation as { id?: number | string } | undefined;
-      const installationId = installationObj?.id ? String(installationObj.id) : null;
-      const repoObj = payload.repository as { full_name?: string } | undefined;
-      const repoFullName = repoObj?.full_name ? sanitizePlainText(repoObj.full_name, 200) : null;
-
-      if (installationId) {
-        const matchedInstallations = await db
-          .select()
-          .from(githubInstallations)
-          .where(
-            and(
-              eq(githubInstallations.installationId, installationId),
-              eq(githubInstallations.isDemo, false)
-            )
-          );
-
-        for (const inst of matchedInstallations) {
-          await db
-            .update(githubInstallations)
-            .set({ webhookVerifiedAt: new Date(), updatedAt: new Date() })
-            .where(eq(githubInstallations.id, inst.id));
-
-          await logAuditEvent({
-            orgId: inst.orgId,
-            actorEmail: 'github-webhook',
-            action: `webhook.${event || 'event'}`,
-            resourceType: 'github_installation',
-            resourceId: inst.id,
-            details: { repoFullName, verified: true },
-          });
-
-          if ((event === 'push' || event === 'pull_request') && repoFullName) {
-            const [repo] = await db
-              .select()
-              .from(repositories)
-              .where(
-                and(
-                  eq(repositories.orgId, inst.orgId),
-                  eq(repositories.fullName, repoFullName),
-                  eq(repositories.status, 'active')
-                )
-              )
-              .limit(1);
-
-            if (repo) {
-              // Queue scan record cleanly without blocking webhook response
-              await db.insert(scanJobs).values({
-                orgId: inst.orgId,
-                repositoryId: repo.id,
-                scanner: 'combined',
-                status: 'queued',
-                trigger: 'webhook',
-                isDemo: false,
-                summaryJson: JSON.stringify({ event, repoFullName }),
-              });
-            }
-          }
-        }
+      // Pull request events are intentionally disabled
+      if (event === 'pull_request') {
+        await db
+          .insert(webhookDeliveries)
+          .values({ deliveryId, event })
+          .onConflictDoNothing({ target: webhookDeliveries.deliveryId });
+        res.json({ received: true, ignored: true, event });
+        return;
       }
 
-      res.json({ received: true, event });
+      try {
+        const action = typeof payload.action === 'string' ? payload.action : '';
+        const installationObj = payload.installation as { id?: number | string } | undefined;
+        const installationId = installationObj?.id ? String(installationObj.id) : null;
+        const repoObj = payload.repository as { full_name?: string; default_branch?: string } | undefined;
+        const repoFullName = repoObj?.full_name ? sanitizePlainText(repoObj.full_name, 200) : null;
+
+        if (installationId) {
+          const matchedInstallations = await db
+            .select()
+            .from(githubInstallations)
+            .where(
+              and(
+                eq(githubInstallations.installationId, installationId),
+                eq(githubInstallations.isDemo, false)
+              )
+            );
+
+          for (const inst of matchedInstallations) {
+            await db
+              .update(githubInstallations)
+              .set({ webhookVerifiedAt: new Date(), updatedAt: new Date() })
+              .where(eq(githubInstallations.id, inst.id));
+
+            if (event === 'installation' && (action === 'deleted' || action === 'suspend')) {
+              const nextStatus = action === 'deleted' ? 'disconnected' : 'suspended';
+              await db
+                .update(githubInstallations)
+                .set({ status: nextStatus, updatedAt: new Date() })
+                .where(and(eq(githubInstallations.id, inst.id), eq(githubInstallations.orgId, inst.orgId)));
+              if (action === 'deleted') {
+                await db
+                  .update(repositories)
+                  .set({ status: 'disconnected', updatedAt: new Date() })
+                  .where(and(eq(repositories.installationId, inst.id), eq(repositories.orgId, inst.orgId)));
+              }
+            } else if (event === 'installation' && action === 'unsuspend') {
+              await db
+                .update(githubInstallations)
+                .set({ status: 'connected', updatedAt: new Date() })
+                .where(and(eq(githubInstallations.id, inst.id), eq(githubInstallations.orgId, inst.orgId)));
+            } else if (event === 'installation_repositories') {
+              const removed = Array.isArray(payload.repositories_removed)
+                ? (payload.repositories_removed as Array<{ full_name?: string }>)
+                : [];
+              for (const r of removed) {
+                const fn = sanitizePlainText(r.full_name, 200);
+                if (!fn) continue;
+                await db
+                  .update(repositories)
+                  .set({ status: 'disconnected', updatedAt: new Date() })
+                  .where(
+                    and(
+                      eq(repositories.orgId, inst.orgId),
+                      eq(repositories.installationId, inst.id),
+                      eq(repositories.fullName, fn)
+                    )
+                  );
+              }
+              const added = Array.isArray(payload.repositories_added)
+                ? (payload.repositories_added as Array<{ name?: string; full_name?: string; private?: boolean }>)
+                : [];
+              for (const r of added) {
+                const fn = sanitizePlainText(r.full_name, 200);
+                const nm = sanitizePlainText(r.name || fn.split('/')[1], 100);
+                if (!fn || !nm) continue;
+                await db
+                  .insert(repositories)
+                  .values({
+                    orgId: inst.orgId,
+                    installationId: inst.id,
+                    name: nm,
+                    fullName: fn,
+                    defaultBranch: 'main',
+                    visibility: r.private ? 'private' : 'public',
+                    environment: 'production',
+                    internetExposed: !r.private,
+                    businessCriticality: 'high',
+                    isDemo: false,
+                    status: 'active',
+                  })
+                  .onConflictDoUpdate({
+                    target: [repositories.orgId, repositories.fullName],
+                    set: {
+                      installationId: inst.id,
+                      status: 'active',
+                      isDemo: false,
+                      updatedAt: new Date(),
+                    },
+                  });
+              }
+            } else if (event === 'push' && repoFullName) {
+              // Rescan ONLY on default-branch pushes, with fair-use cooldown.
+              // A webhook NEVER closes a finding directly — it only triggers a scan through verification rules.
+              const [repo] = await db
+                .select()
+                .from(repositories)
+                .where(
+                  and(
+                    eq(repositories.orgId, inst.orgId),
+                    eq(repositories.fullName, repoFullName),
+                    eq(repositories.status, 'active')
+                  )
+                )
+                .limit(1);
+
+              if (repo) {
+                const ref = typeof payload.ref === 'string' ? payload.ref : '';
+                const defaultBranch = repoObj?.default_branch || repo.defaultBranch;
+                if (isDefaultBranchPush(ref, defaultBranch)) {
+                  const quota = await defaultFairUseLimiter.consumeScanQuota({
+                    userId: 0,
+                    orgId: inst.orgId,
+                    repositoryId: repo.id,
+                    isDemo: false,
+                  });
+                  if (quota.allowed) {
+                    await triggerRealOrImportedScan({
+                      orgId: inst.orgId,
+                      repositoryId: repo.id,
+                      userId: 0,
+                      userEmail: 'github-webhook',
+                      trigger: 'webhook',
+                    });
+                  }
+                }
+              }
+            }
+
+            await logAuditEvent({
+              orgId: inst.orgId,
+              actorEmail: 'github-webhook',
+              action: `webhook.${event || 'event'}${action ? `.${action}` : ''}`,
+              resourceType: 'github_installation',
+              resourceId: inst.id,
+              details: { repoFullName, deliveryId, verified: true },
+            });
+          }
+        }
+
+        // Mark delivery processed ONLY AFTER all work is safely recorded
+        await db
+          .insert(webhookDeliveries)
+          .values({ deliveryId, event })
+          .onConflictDoNothing({ target: webhookDeliveries.deliveryId });
+
+        res.json({ received: true, event, deliveryId });
+      } catch {
+        res.status(500).json({ error: 'Webhook processing failed; GitHub may retry delivery.' });
+      }
     }
   );
 
@@ -772,6 +1104,21 @@ export function createSecurityApiRouter(): Router {
     }
 
     const mode = String(req.body?.mode || 'real');
+    const scanQuota = await defaultFairUseLimiter.consumeScanQuota({
+      userId: req.authContext!.userId,
+      orgId: req.orgContext!.orgId,
+      repositoryId: repoId,
+      isDemo: mode === 'demo',
+    });
+    if (!scanQuota.allowed) {
+      res.setHeader('Retry-After', String(scanQuota.retryAfterSeconds));
+      res.status(429).json({
+        error: scanQuota.reason || 'Scan rate limit reached. Please retry shortly.',
+        limitScope: scanQuota.scope,
+      });
+      return;
+    }
+
     if (mode === 'demo') {
       const job = await executeDemoScanForRepo({
         orgId: req.orgContext!.orgId,
@@ -783,9 +1130,8 @@ export function createSecurityApiRouter(): Router {
       return;
     }
 
-    const rawToken = typeof req.body?.githubToken === 'string' ? req.body.githubToken.trim() : '';
-    const githubToken = rawToken ? rawToken.slice(0, 200) : undefined;
-
+    // Caller-supplied githubToken is intentionally ignored; scans use server-side
+    // short-lived GitHub App installation tokens verified against the caller's organisation.
     const job = await triggerRealOrImportedScan({
       orgId: req.orgContext!.orgId,
       repositoryId: repoId,
@@ -794,7 +1140,6 @@ export function createSecurityApiRouter(): Router {
       trigger: 'manual',
       trivyJson: req.body?.trivyJson,
       osvJson: req.body?.osvJson,
-      githubToken,
     });
 
     res.json({ scanJob: job });
@@ -821,26 +1166,47 @@ export function createSecurityApiRouter(): Router {
     });
   });
 
-  router.post('/integrations/github/connect', requireAuth, requireOrgMembership, requireOrgAdmin, async (req: AuthRequest, res) => {
-    const installationId = sanitizePlainText(req.body?.installationId, 40);
-    if (!/^\d+$/.test(installationId)) {
-      res.status(400).json({ error: 'Valid numeric GitHub App Installation ID is required.' });
+  // Generate signed, expiring, single-use state URL to begin verified GitHub App install (admin only)
+  router.get('/integrations/github/install-url', requireAuth, requireOrgMembership, requireOrgAdmin, async (req: AuthRequest, res) => {
+    const cfg = getGitHubAppConfig();
+    if (!cfg.oauthConfigured || !cfg.appSlug) {
+      res.status(400).json({
+        configured: false,
+        error: 'GitHub App is not configured on the server yet. Set GITHUB_APP_ID, GITHUB_APP_SLUG, GITHUB_APP_PRIVATE_KEY, GITHUB_WEBHOOK_SECRET, GITHUB_APP_CLIENT_ID, and GITHUB_APP_CLIENT_SECRET.',
+      });
       return;
     }
 
-    try {
-      const result = await connectGitHubInstallationForOrg({
-        orgId: req.orgContext!.orgId,
-        installationId,
-        userId: req.authContext!.userId,
-        userEmail: req.authContext!.email,
-      });
-      res.status(201).json(result);
-    } catch (err) {
-      res.status(400).json({
-        error: err instanceof Error ? err.message : 'Could not connect GitHub installation.',
-      });
-    }
+    const nonce = randomBytes(24).toString('hex');
+    const expSec = Math.floor(Date.now() / 1000) + 15 * 60;
+    const expiresAt = new Date(expSec * 1000);
+
+    await db.insert(githubOauthStates).values({
+      nonce,
+      userId: req.authContext!.userId,
+      orgId: req.orgContext!.orgId,
+      expiresAt,
+    });
+
+    const state = signOAuthStateToken({
+      nonce,
+      userId: req.authContext!.userId,
+      orgId: req.orgContext!.orgId,
+      exp: expSec,
+    });
+
+    res.json({
+      configured: true,
+      installUrl: `https://github.com/apps/${encodeURIComponent(cfg.appSlug)}/installations/new?state=${encodeURIComponent(state)}`,
+      expiresAt: expiresAt.toISOString(),
+    });
+  });
+
+  // Never trust an arbitrary installation_id from the URL/body
+  router.post('/integrations/github/connect', requireAuth, requireOrgMembership, requireOrgAdmin, async (_req: AuthRequest, res) => {
+    res.status(400).json({
+      error: 'Direct installation ID linking is disabled for security. Use the verified GitHub App install flow (/api/security/integrations/github/install-url).',
+    });
   });
 
   router.post('/integrations/github/disconnect/:id', requireAuth, requireOrgMembership, requireOrgAdmin, async (req: AuthRequest, res) => {
@@ -948,6 +1314,100 @@ export function createSecurityApiRouter(): Router {
     }
 
     res.json({ finding: detail });
+  });
+
+  // Suggest an owner from CODEOWNERS then recent git history (active workspace members only)
+  router.get('/findings/:id/owner-suggestion', requireAuth, requireOrgMembership, async (req: AuthRequest, res) => {
+    const findingId = parseIntId(req.params.id);
+    if (!findingId) {
+      res.status(400).json({ error: 'Invalid finding ID.' });
+      return;
+    }
+
+    const orgId = req.orgContext!.orgId;
+    const [row] = await db
+      .select({
+        finding: securityFindings,
+        repo: repositories,
+      })
+      .from(securityFindings)
+      .innerJoin(repositories, eq(securityFindings.repositoryId, repositories.id))
+      .where(and(eq(securityFindings.id, findingId), eq(securityFindings.orgId, orgId)))
+      .limit(1);
+
+    if (!row) {
+      res.status(404).json({ error: 'Security finding not found.' });
+      return;
+    }
+
+    const members = await db
+      .select({
+        userId: users.id,
+        email: users.email,
+        displayName: users.displayName,
+        username: users.username,
+      })
+      .from(organisationMemberships)
+      .innerJoin(users, eq(organisationMemberships.userId, users.id))
+      .where(
+        and(
+          eq(organisationMemberships.orgId, orgId),
+          eq(organisationMemberships.status, 'active')
+        )
+      );
+
+    if (row.finding.isDemo) {
+      res.json({
+        suggestion: {
+          suggestedMember: null,
+          source: 'none',
+          reason: 'Owner suggestion from CODEOWNERS and git history is skipped for sample demo findings.',
+        },
+      });
+      return;
+    }
+
+    const [latestOcc] = await db
+      .select({ filePath: findingOccurrences.filePath })
+      .from(findingOccurrences)
+      .where(and(eq(findingOccurrences.findingId, findingId), eq(findingOccurrences.orgId, orgId)))
+      .orderBy(desc(findingOccurrences.detectedAt))
+      .limit(1);
+
+    let installationToken: string | undefined;
+    const ghCfg = getGitHubAppConfig();
+    if (row.repo.installationId && ghCfg.configured) {
+      const [inst] = await db
+        .select()
+        .from(githubInstallations)
+        .where(
+          and(
+            eq(githubInstallations.id, row.repo.installationId),
+            eq(githubInstallations.orgId, orgId),
+            eq(githubInstallations.isDemo, false),
+            eq(githubInstallations.status, 'connected')
+          )
+        )
+        .limit(1);
+      if (inst) {
+        try {
+          const { token } = await getGitHubInstallationToken(inst.installationId);
+          installationToken = token;
+        } catch {
+          installationToken = undefined;
+        }
+      }
+    }
+
+    const suggestion = await fetchOwnerSuggestionFromGitHub({
+      repoFullName: row.repo.fullName,
+      branch: row.finding.branch || row.repo.defaultBranch || 'main',
+      filePath: latestOcc?.filePath || row.finding.packageOrFile,
+      workspaceMembers: members,
+      installationToken,
+    });
+
+    res.json({ suggestion });
   });
 
   // Assign finding owner + team + set due date
@@ -1143,6 +1603,61 @@ export function createSecurityApiRouter(): Router {
     res.status(201).json({ acceptedRisk: record, finding: updated });
   });
 
+  // Confirm leaked secret rotation (admin or security_lead only, always audit-logged)
+  router.post('/findings/:id/confirm-rotation', requireAuth, requireOrgMembership, requireSecurityLeadOrAdmin, async (req: AuthRequest, res) => {
+    const findingId = parseIntId(req.params.id);
+    if (!findingId) {
+      res.status(400).json({ error: 'Invalid finding ID.' });
+      return;
+    }
+
+    const note = redactSecrets(sanitizePlainText(req.body?.note, 400));
+
+    const [finding] = await db
+      .select()
+      .from(securityFindings)
+      .where(and(eq(securityFindings.id, findingId), eq(securityFindings.orgId, req.orgContext!.orgId)))
+      .limit(1);
+
+    if (!finding) {
+      res.status(404).json({ error: 'Finding not found.' });
+      return;
+    }
+    if (finding.findingType !== 'secret') {
+      res.status(400).json({ error: 'Rotation confirmation only applies to secret findings.' });
+      return;
+    }
+
+    const now = new Date();
+    const [updated] = await db
+      .update(securityFindings)
+      .set({
+        rotationConfirmedAt: now,
+        rotationConfirmedByUserId: req.authContext!.userId,
+        updatedAt: now,
+      })
+      .where(and(eq(securityFindings.id, findingId), eq(securityFindings.orgId, req.orgContext!.orgId)))
+      .returning();
+
+    await logAuditEvent({
+      orgId: req.orgContext!.orgId,
+      actorUserId: req.authContext!.userId,
+      actorEmail: req.authContext!.email,
+      action: 'finding.secret_rotation_confirmed',
+      resourceType: 'security_finding',
+      resourceId: findingId,
+      details: {
+        findingCode: finding.findingCode,
+        packageOrFile: finding.packageOrFile,
+        confirmedByEmail: req.authContext!.email,
+        role: req.orgContext!.role,
+        ...(note ? { note } : {}),
+      },
+    });
+
+    res.json({ finding: updated });
+  });
+
   // Add comment to finding
   router.post('/findings/:id/comments', requireAuth, requireOrgMembership, requireWriteAccess, async (req: AuthRequest, res) => {
     const findingId = parseIntId(req.params.id);
@@ -1192,7 +1707,7 @@ export function createSecurityApiRouter(): Router {
   });
 
   // AI Security Assistant
-  router.post('/assistant', requireAuth, requireOrgMembership, async (req: AuthRequest, res) => {
+  router.post('/assistant', requireAuth, requireOrgMembership, createAiQuotaMiddleware(), async (req: AuthRequest, res) => {
     const question = sanitizePlainText(req.body?.question, 1200);
     const findingId = parseIntId(req.body?.findingId);
     if (!question || question.length < 3) {
@@ -1283,7 +1798,7 @@ export function createSecurityApiRouter(): Router {
   });
 
   // Action-taking Commonly AI Agent (server-side Gemini function calling + strict RBAC)
-  router.post('/assistant/agent', requireAuth, requireOrgMembership, async (req: AuthRequest, res) => {
+  router.post('/assistant/agent', requireAuth, requireOrgMembership, createAiQuotaMiddleware(), async (req: AuthRequest, res) => {
     const rawMessages = req.body?.messages;
     if (!Array.isArray(rawMessages) || rawMessages.length === 0) {
       res.status(400).json({ error: 'Please enter a message for Commonly AI.' });
@@ -1307,8 +1822,7 @@ export function createSecurityApiRouter(): Router {
     }
 
     const currentRoute = sanitizePlainText(req.body?.currentRoute, 80) || '/';
-    const rawToken = typeof req.body?.githubToken === 'string' ? req.body.githubToken.trim() : '';
-    const githubToken = rawToken ? rawToken.slice(0, 200) : undefined;
+    // Caller-supplied githubToken is intentionally ignored; use verified GitHub App installations only.
     const rawUid = typeof req.body?.githubUserId === 'string' ? req.body.githubUserId.trim() : '';
     const githubUserId = /^\d{1,20}$/.test(rawUid) ? rawUid : undefined;
 
@@ -1320,7 +1834,6 @@ export function createSecurityApiRouter(): Router {
         role: normalizeWorkspaceRole(req.orgContext!.role),
         currentRoute,
         messages,
-        githubToken,
         githubUserId,
       });
       res.json(result);

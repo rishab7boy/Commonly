@@ -11,6 +11,7 @@ import {
   ShieldCheck,
   Square,
   Ticket,
+  UserCheck,
   UserX,
   X,
 } from 'lucide-react';
@@ -94,6 +95,7 @@ interface FindingDetailData {
   escalatedAt: string | null;
   escalatedToEmail: string;
   isDemo: boolean;
+  rotationConfirmedAt?: string | null;
   firstDetectedAt: string;
   lastDetectedAt: string;
   explainableFactors?: Array<{ factor: string; points: number; explanation: string }>;
@@ -165,6 +167,13 @@ export function FindingDetailPage({
   const [playbookRuns, setPlaybookRuns] = useState<PlaybookRun[]>([]);
   const [selectedPlaybookType, setSelectedPlaybookType] = useState('dependency_upgrade');
   const [ticketDraft, setTicketDraft] = useState<TicketDraft | null>(null);
+  const [ownerSuggestion, setOwnerSuggestion] = useState<{
+    suggestedMember: { userId: number; email: string; displayName: string; username?: string | null } | null;
+    source: 'codeowners' | 'git_history' | 'none';
+    reason: string;
+    matchedRule?: string;
+  } | null>(null);
+  const [suggestionLoading, setSuggestionLoading] = useState(false);
 
   const isLeadOrAdmin = activeOrg?.role === 'admin' || activeOrg?.role === 'security_lead';
   const canWrite = activeOrg?.role !== 'viewer';
@@ -203,6 +212,54 @@ export function FindingDetailPage({
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    if (!finding) return;
+    let cancelled = false;
+    setSuggestionLoading(true);
+    apiFetch(`/api/security/findings/${findingId}/owner-suggestion`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (!cancelled && json?.suggestion) {
+          setOwnerSuggestion(json.suggestion);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setOwnerSuggestion(null);
+      })
+      .finally(() => {
+        if (!cancelled) setSuggestionLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [apiFetch, finding, findingId]);
+
+  const handleConfirmSuggestedOwner = async () => {
+    if (!ownerSuggestion?.suggestedMember) return;
+    setBusy(true);
+    try {
+      const res = await apiFetch(`/api/security/findings/${findingId}/assign`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          assigneeUserId: ownerSuggestion.suggestedMember.userId,
+          team: teamInput.trim(),
+          dueDate: dueDate || null,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || 'Could not assign suggested owner.');
+      onToast(
+        `Assigned to ${ownerSuggestion.suggestedMember.displayName || ownerSuggestion.suggestedMember.email}.`,
+        'success'
+      );
+      await load();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Assign failed.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const handleAssign = async (e: FormEvent) => {
     e.preventDefault();
@@ -244,6 +301,24 @@ export function FindingDetailPage({
       await load();
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Status update failed.', 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleConfirmRotation = async () => {
+    setBusy(true);
+    try {
+      const res = await apiFetch(`/api/security/findings/${findingId}/confirm-rotation`, {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || 'Could not confirm secret rotation.');
+      onToast('Secret rotation confirmed and logged.', 'success');
+      await load();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Rotation confirmation failed.', 'error');
     } finally {
       setBusy(false);
     }
@@ -485,8 +560,26 @@ export function FindingDetailPage({
                 </button>
               </>
             )}
+            {finding.findingType === 'secret' && isLeadOrAdmin && !finding.rotationConfirmedAt && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleConfirmRotation()}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-neutral-950 px-3 text-xs font-semibold text-white hover:bg-neutral-800 disabled:opacity-50 dark:bg-white dark:text-neutral-950"
+              >
+                <ShieldCheck className="h-3.5 w-3.5" />
+                <span>Confirm rotation</span>
+              </button>
+            )}
           </div>
         </div>
+        {finding.findingType === 'secret' && (
+          <p className="text-xs text-neutral-600 dark:text-neutral-400">
+            {finding.rotationConfirmedAt
+              ? `Secret rotation confirmed on ${new Date(finding.rotationConfirmedAt).toLocaleString()}. A complete rescan can now verify it fixed.`
+              : 'Leaked secrets stay open until an Admin or Security Lead confirms rotation.'}
+          </p>
+        )}
       </div>
 
       <div className="grid gap-6 lg:grid-cols-12">
@@ -747,6 +840,42 @@ export function FindingDetailPage({
                     </option>
                   ))}
                 </select>
+                {suggestionLoading ? (
+                  <p className="mt-2 inline-flex items-center gap-1.5 text-[11px] text-neutral-500">
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                    <span>Checking CODEOWNERS and git history…</span>
+                  </p>
+                ) : ownerSuggestion ? (
+                  <div className="mt-2 rounded-lg border border-neutral-200 bg-[#F7F7F5] p-2.5 text-[11px] dark:border-neutral-800 dark:bg-neutral-950">
+                    {ownerSuggestion.suggestedMember ? (
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1 font-semibold text-neutral-950 dark:text-white">
+                            <UserCheck className="h-3.5 w-3.5" />
+                            Suggested: {ownerSuggestion.suggestedMember.displayName || ownerSuggestion.suggestedMember.email}
+                          </span>
+                          <span className="font-mono text-[10px] uppercase text-neutral-500">
+                            {ownerSuggestion.source === 'codeowners' ? 'CODEOWNERS' : 'Git history'}
+                          </span>
+                        </div>
+                        <p className="text-neutral-600 dark:text-neutral-400">{ownerSuggestion.reason}</p>
+                        {isLeadOrAdmin && finding.assigneeUserId !== ownerSuggestion.suggestedMember.userId && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleConfirmSuggestedOwner()}
+                            className="inline-flex items-center gap-1 rounded-md bg-neutral-950 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-neutral-800 disabled:opacity-50 dark:bg-white dark:text-neutral-950"
+                          >
+                            <UserCheck className="h-3 w-3" />
+                            <span>Confirm owner</span>
+                          </button>
+                        )}
+                      </div>
+                    ) : (
+                      <p className="text-neutral-600 dark:text-neutral-400">{ownerSuggestion.reason}</p>
+                    )}
+                  </div>
+                ) : null}
               </div>
               <div>
                 <label className="block text-xs font-semibold text-neutral-700 dark:text-neutral-300">

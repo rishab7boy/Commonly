@@ -13,10 +13,32 @@ import {
   normalizeOsvReport,
   normalizeTrivyReport,
 } from '../src/services/security/scannerNormalizer.ts';
-import { verifyGitHubWebhookSignature } from '../src/services/security/githubService.ts';
+import {
+  evaluateInstallationClaim,
+  isDefaultBranchPush,
+  signOAuthStateToken,
+  verifyGitHubWebhookSignature,
+  verifySignedOAuthStateToken,
+} from '../src/services/security/githubService.ts';
+import {
+  matchCodeowners,
+  parseCodeowners,
+  suggestOwnerFromSignals,
+  type WorkspaceMemberCandidate,
+} from '../src/services/security/ownerSuggestion.ts';
 import { buildTicketDraft, suggestPlaybookForFinding } from '../src/services/security/playbooks.ts';
 import { matchQuestionToLibrary } from '../src/services/security/questionnaireMatcher.ts';
 import { listGitHubUserRepositories, runLiveGitHubAndOsvScan } from '../src/services/security/liveRepoScanner.ts';
+import {
+  evaluateAutoCloseEligibility,
+  type FindingForVerification,
+  type ScanVerificationContext,
+} from '../src/services/security/verificationPolicy.ts';
+import {
+  FairUseRateLimiter,
+  InMemoryDailyCounterStore,
+  type FairUseConfig,
+} from '../src/middleware/rateLimit.ts';
 
 test('secretRedactor strips GitHub tokens, AWS keys, PEM keys, and DB URIs', () => {
   const sample = [
@@ -32,7 +54,7 @@ test('secretRedactor strips GitHub tokens, AWS keys, PEM keys, and DB URIs', () 
   assert.ok(!redacted.includes('supersecretpass'));
   assert.ok(!redacted.includes('MIIEowIBAAKCAQEA'));
   assert.ok(redacted.includes('[REDACTED'));
-  assert.equal(maskSecretSample('whsec_1234567890abcdef'), 'whse****ef [REDACTED]');
+  assert.equal(maskSecretSample('whsec_1234567890abcdef'), '[REDACTED]');
 });
 
 test('riskEngine prioritizes internet-exposed production critical findings above internal low findings', () => {
@@ -305,3 +327,397 @@ test('listGitHubUserRepositories rejects invalid numeric GitHub IDs and missing 
     /Invalid GitHub user ID/
   );
 });
+
+const baseFinding: FindingForVerification = {
+  id: 1,
+  repositoryId: 42,
+  sourceScanner: 'trivy',
+  findingType: 'vulnerability',
+  status: 'open',
+  isDemo: false,
+  branch: 'main',
+  filePaths: ['package-lock.json'],
+  rotationConfirmed: false,
+};
+
+const baseCompleteScan: ScanVerificationContext = {
+  status: 'completed',
+  repositoryId: 42,
+  branch: 'main',
+  isDemo: false,
+  isComplete: true,
+  truncated: false,
+  rateLimited: false,
+  completedScanners: ['trivy'],
+  coveredFiles: ['package-lock.json', 'package.json'],
+  stillDetected: false,
+};
+
+test('evaluateAutoCloseEligibility closes vulnerability only on complete matching scan', () => {
+  const decision = evaluateAutoCloseEligibility(baseFinding, baseCompleteScan);
+  assert.equal(decision.shouldClose, true);
+
+  // Scanner alias normalization (osv-dev-live -> osv-scanner)
+  const osvDecision = evaluateAutoCloseEligibility(
+    { ...baseFinding, sourceScanner: 'osv-dev-live' },
+    { ...baseCompleteScan, completedScanners: ['osv-scanner'] }
+  );
+  assert.equal(osvDecision.shouldClose, true);
+});
+
+test('evaluateAutoCloseEligibility blocks close on failed, partial, truncated, or rate-limited scans', () => {
+  assert.equal(
+    evaluateAutoCloseEligibility(baseFinding, { ...baseCompleteScan, status: 'failed' }).shouldClose,
+    false
+  );
+  assert.equal(
+    evaluateAutoCloseEligibility(baseFinding, { ...baseCompleteScan, status: 'running' }).shouldClose,
+    false
+  );
+  assert.equal(
+    evaluateAutoCloseEligibility(baseFinding, { ...baseCompleteScan, isComplete: false }).shouldClose,
+    false
+  );
+  assert.equal(
+    evaluateAutoCloseEligibility(baseFinding, { ...baseCompleteScan, truncated: true }).shouldClose,
+    false
+  );
+  assert.equal(
+    evaluateAutoCloseEligibility(baseFinding, { ...baseCompleteScan, rateLimited: true }).shouldClose,
+    false
+  );
+  assert.equal(
+    evaluateAutoCloseEligibility(baseFinding, { ...baseCompleteScan, stillDetected: true }).shouldClose,
+    false
+  );
+});
+
+test('evaluateAutoCloseEligibility blocks close on scanner, repo, branch, demo, or file mismatches', () => {
+  assert.equal(
+    evaluateAutoCloseEligibility(baseFinding, { ...baseCompleteScan, completedScanners: ['osv-scanner'] }).shouldClose,
+    false
+  );
+  assert.equal(
+    evaluateAutoCloseEligibility(baseFinding, { ...baseCompleteScan, repositoryId: 99 }).shouldClose,
+    false
+  );
+  assert.equal(
+    evaluateAutoCloseEligibility(baseFinding, { ...baseCompleteScan, branch: 'develop' }).shouldClose,
+    false
+  );
+  assert.equal(
+    evaluateAutoCloseEligibility(baseFinding, { ...baseCompleteScan, isDemo: true }).shouldClose,
+    false
+  );
+  assert.equal(
+    evaluateAutoCloseEligibility(baseFinding, { ...baseCompleteScan, coveredFiles: ['other-file.json'] }).shouldClose,
+    false
+  );
+  assert.equal(
+    evaluateAutoCloseEligibility(
+      { ...baseFinding, filePaths: [] },
+      { ...baseCompleteScan, coveredFiles: ['package-lock.json'] }
+    ).shouldClose,
+    false
+  );
+});
+
+test('evaluateAutoCloseEligibility keeps leaked secrets open until human confirms rotation', () => {
+  const secretFinding: FindingForVerification = {
+    ...baseFinding,
+    findingType: 'secret',
+    sourceScanner: 'commonly-live-secrets-config',
+    filePaths: ['.env.example'],
+    rotationConfirmed: false,
+  };
+  const secretScan: ScanVerificationContext = {
+    ...baseCompleteScan,
+    completedScanners: ['trivy'],
+    coveredFiles: ['.env.example'],
+  };
+
+  const blocked = evaluateAutoCloseEligibility(secretFinding, secretScan);
+  assert.equal(blocked.shouldClose, false);
+  assert.match(blocked.reason, /rotation/i);
+
+  const confirmed = evaluateAutoCloseEligibility(
+    { ...secretFinding, rotationConfirmed: true },
+    secretScan
+  );
+  assert.equal(confirmed.shouldClose, true);
+});
+
+test('FairUseRateLimiter enforces per-user, per-org, and global daily AI caps', async () => {
+  const store = new InMemoryDailyCounterStore();
+  const limiter = new FairUseRateLimiter(store);
+  const config: FairUseConfig = {
+    aiPerMinutePerUser: 10,
+    aiPerDayPerUser: 2,
+    aiPerDayPerOrg: 3,
+    aiGlobalDailyCap: 4,
+    scanCooldownMsPerRepo: 60_000,
+    scanPerHourPerOrg: 2,
+    scanPerDayPerOrg: 3,
+    demoScanPerMinutePerUser: 2,
+  };
+  const now = new Date('2026-06-01T10:00:00Z');
+
+  // User 1 in Org 1 consumes 2 daily calls -> 3rd blocked by user_daily
+  assert.equal((await limiter.consumeAiQuota({ userId: 1, orgId: 10 }, config, now)).allowed, true);
+  assert.equal((await limiter.consumeAiQuota({ userId: 1, orgId: 10 }, config, now)).allowed, true);
+  const u1Blocked = await limiter.consumeAiQuota({ userId: 1, orgId: 10 }, config, now);
+  assert.equal(u1Blocked.allowed, false);
+  assert.equal(u1Blocked.scope, 'user_daily');
+
+  // User 2 in same Org 10 gets 1 call (org total = 3), next blocked by org_daily
+  assert.equal((await limiter.consumeAiQuota({ userId: 2, orgId: 10 }, config, now)).allowed, true);
+  const orgBlocked = await limiter.consumeAiQuota({ userId: 2, orgId: 10 }, config, now);
+  assert.equal(orgBlocked.allowed, false);
+  assert.equal(orgBlocked.scope, 'org_daily');
+
+  // User 3 in Org 20 gets 1 call (global total = 4), next blocked by global_daily
+  assert.equal((await limiter.consumeAiQuota({ userId: 3, orgId: 20 }, config, now)).allowed, true);
+  const globalBlocked = await limiter.consumeAiQuota({ userId: 3, orgId: 20 }, config, now);
+  assert.equal(globalBlocked.allowed, false);
+  assert.equal(globalBlocked.scope, 'global_daily');
+});
+
+test('FairUseRateLimiter enforces per-user minute burst limit and scan cooldown/hourly/daily limits', async () => {
+  const limiter = new FairUseRateLimiter(new InMemoryDailyCounterStore());
+  const config: FairUseConfig = {
+    aiPerMinutePerUser: 2,
+    aiPerDayPerUser: 10,
+    aiPerDayPerOrg: 20,
+    aiGlobalDailyCap: 50,
+    scanCooldownMsPerRepo: 120_000,
+    scanPerHourPerOrg: 2,
+    scanPerDayPerOrg: 3,
+    demoScanPerMinutePerUser: 1,
+  };
+  const t0 = new Date('2026-06-01T10:00:00Z');
+
+  assert.equal((await limiter.consumeAiQuota({ userId: 7, orgId: 1 }, config, t0)).allowed, true);
+  assert.equal((await limiter.consumeAiQuota({ userId: 7, orgId: 1 }, config, t0)).allowed, true);
+  const burst = await limiter.consumeAiQuota({ userId: 7, orgId: 1 }, config, t0);
+  assert.equal(burst.allowed, false);
+  assert.equal(burst.scope, 'minute');
+
+  // Demo scan limit
+  assert.equal((await limiter.consumeScanQuota({ userId: 7, orgId: 1, repositoryId: 1, isDemo: true }, config, t0)).allowed, true);
+  const demoBlocked = await limiter.consumeScanQuota({ userId: 7, orgId: 1, repositoryId: 1, isDemo: true }, config, t0);
+  assert.equal(demoBlocked.allowed, false);
+  assert.equal(demoBlocked.scope, 'minute');
+
+  // Real scan repo cooldown
+  assert.equal((await limiter.consumeScanQuota({ userId: 7, orgId: 1, repositoryId: 101, isDemo: false }, config, t0)).allowed, true);
+  const cooldown = await limiter.consumeScanQuota({ userId: 7, orgId: 1, repositoryId: 101, isDemo: false }, config, t0);
+  assert.equal(cooldown.allowed, false);
+  assert.equal(cooldown.scope, 'repo_cooldown');
+
+  // Org hourly limit (2nd unique repo OK, 3rd blocked)
+  assert.equal((await limiter.consumeScanQuota({ userId: 7, orgId: 1, repositoryId: 102, isDemo: false }, config, t0)).allowed, true);
+  const hourly = await limiter.consumeScanQuota({ userId: 7, orgId: 1, repositoryId: 103, isDemo: false }, config, t0);
+  assert.equal(hourly.allowed, false);
+  assert.equal(hourly.scope, 'org_hourly');
+
+  // Two hours later: 3rd daily scan OK, 4th blocked by org_daily
+  const t2h = new Date('2026-06-01T12:00:00Z');
+  assert.equal((await limiter.consumeScanQuota({ userId: 7, orgId: 1, repositoryId: 103, isDemo: false }, config, t2h)).allowed, true);
+  const daily = await limiter.consumeScanQuota({ userId: 7, orgId: 1, repositoryId: 104, isDemo: false }, config, t2h);
+  assert.equal(daily.allowed, false);
+  assert.equal(daily.scope, 'org_daily');
+});
+
+test('evaluateAutoCloseEligibility treats confirmed-deleted files as covered on complete scans only', () => {
+  // Vulnerability in a file confirmed deleted during a complete scan -> closes
+  const deletedVuln = evaluateAutoCloseEligibility(
+    { ...baseFinding, filePaths: ['legacy/package-lock.json'] },
+    {
+      ...baseCompleteScan,
+      coveredFiles: ['package.json'],
+      deletedFiles: ['legacy/package-lock.json'],
+    }
+  );
+  assert.equal(deletedVuln.shouldClose, true);
+
+  // Deleted file in an incomplete/truncated scan -> stays open
+  const incompleteDeleted = evaluateAutoCloseEligibility(
+    { ...baseFinding, filePaths: ['legacy/package-lock.json'] },
+    {
+      ...baseCompleteScan,
+      isComplete: false,
+      coveredFiles: ['package.json'],
+      deletedFiles: ['legacy/package-lock.json'],
+    }
+  );
+  assert.equal(incompleteDeleted.shouldClose, false);
+
+  // Deleted secret file without human rotation confirmation -> STILL stays open
+  const deletedSecretNoRotation = evaluateAutoCloseEligibility(
+    {
+      ...baseFinding,
+      findingType: 'secret',
+      sourceScanner: 'trivy',
+      filePaths: ['.env.leaked'],
+      rotationConfirmed: false,
+    },
+    {
+      ...baseCompleteScan,
+      coveredFiles: ['package.json'],
+      deletedFiles: ['.env.leaked'],
+    }
+  );
+  assert.equal(deletedSecretNoRotation.shouldClose, false);
+
+  // Deleted secret file WITH human rotation confirmation -> closes
+  const deletedSecretRotated = evaluateAutoCloseEligibility(
+    {
+      ...baseFinding,
+      findingType: 'secret',
+      sourceScanner: 'trivy',
+      filePaths: ['.env.leaked'],
+      rotationConfirmed: true,
+    },
+    {
+      ...baseCompleteScan,
+      coveredFiles: ['package.json'],
+      deletedFiles: ['.env.leaked'],
+    }
+  );
+  assert.equal(deletedSecretRotated.shouldClose, true);
+
+  // Missing scan branch -> stays open
+  const missingBranch = evaluateAutoCloseEligibility(baseFinding, {
+    ...baseCompleteScan,
+    branch: '',
+  });
+  assert.equal(missingBranch.shouldClose, false);
+});
+
+test('FairUseRateLimiter rolls back user counter when org or global daily cap rejects', async () => {
+  const store = new InMemoryDailyCounterStore();
+  const limiter = new FairUseRateLimiter(store);
+  const config: FairUseConfig = {
+    aiPerMinutePerUser: 10,
+    aiPerDayPerUser: 5,
+    aiPerDayPerOrg: 1,
+    aiGlobalDailyCap: 10,
+    scanCooldownMsPerRepo: 60_000,
+    scanPerHourPerOrg: 10,
+    scanPerDayPerOrg: 10,
+    demoScanPerMinutePerUser: 5,
+  };
+  const now = new Date('2026-06-02T10:00:00Z');
+  const dateKey = '2026-06-02';
+
+  assert.equal((await limiter.consumeAiQuota({ userId: 1, orgId: 10 }, config, now)).allowed, true);
+  const rejected = await limiter.consumeAiQuota({ userId: 2, orgId: 10 }, config, now);
+  assert.equal(rejected.allowed, false);
+  assert.equal(rejected.scope, 'org_daily');
+  // User 2 should NOT have lost quota from the rejected call
+  assert.equal(await store.getCount('ai:user:2', dateKey), 0);
+});
+
+test('signed OAuth state token verifies valid payload and rejects tampered, expired, or missing state', () => {
+  const secret = 'test-oauth-state-secret';
+  const nowSec = 1_750_000_000;
+  const nonce = 'a'.repeat(48);
+  const validToken = signOAuthStateToken({ nonce, userId: 12, orgId: 34, exp: nowSec + 300 }, secret);
+
+  const verified = verifySignedOAuthStateToken(validToken, secret, nowSec);
+  assert.deepEqual(verified, { nonce, userId: 12, orgId: 34, exp: nowSec + 300 });
+
+  // Wrong secret / tampered signature
+  assert.equal(verifySignedOAuthStateToken(validToken, 'other-secret', nowSec), null);
+  assert.equal(verifySignedOAuthStateToken(`${validToken}x`, secret, nowSec), null);
+
+  // Expired token
+  assert.equal(verifySignedOAuthStateToken(validToken, secret, nowSec + 301), null);
+
+  // Missing or malformed token
+  assert.equal(verifySignedOAuthStateToken(undefined, secret, nowSec), null);
+  assert.equal(verifySignedOAuthStateToken('not-a-signed-token', secret, nowSec), null);
+});
+
+test('evaluateInstallationClaim enforces admin role, access list, and single-workspace ownership', () => {
+  const base = {
+    callerRole: 'admin',
+    installationId: '987654',
+    accessibleInstallationIds: ['987654'],
+    existingOwnerOrgId: null as number | null,
+    callerOrgId: 10,
+  };
+
+  assert.equal(evaluateInstallationClaim(base).allowed, true);
+  assert.equal(evaluateInstallationClaim({ ...base, existingOwnerOrgId: 10 }).allowed, true);
+
+  assert.equal(evaluateInstallationClaim({ ...base, callerRole: 'developer' }).allowed, false);
+  assert.equal(evaluateInstallationClaim({ ...base, callerRole: 'security_lead' }).allowed, false);
+  assert.equal(evaluateInstallationClaim({ ...base, accessibleInstallationIds: ['111111'] }).allowed, false);
+  assert.equal(evaluateInstallationClaim({ ...base, existingOwnerOrgId: 99 }).allowed, false);
+  assert.equal(evaluateInstallationClaim({ ...base, installationId: 'abc' }).allowed, false);
+});
+
+test('isDefaultBranchPush triggers only on exact default branch refs', () => {
+  assert.equal(isDefaultBranchPush('refs/heads/main', 'main'), true);
+  assert.equal(isDefaultBranchPush('refs/heads/feature/auth', 'main'), false);
+  assert.equal(isDefaultBranchPush('refs/tags/v1.0.0', 'main'), false);
+  assert.equal(isDefaultBranchPush(undefined, 'main'), false);
+  assert.equal(isDefaultBranchPush('refs/heads/main', ''), false);
+});
+
+test('ownerSuggestion matches CODEOWNERS last-rule-wins, falls back to git history, and only suggests workspace members', () => {
+  const members: WorkspaceMemberCandidate[] = [
+    { userId: 1, email: 'alice@acme.com', displayName: 'Alice Patel', username: 'alicep' },
+    { userId: 2, email: 'bob@acme.com', displayName: 'Bob Chen', username: 'bchen' },
+  ];
+
+  const codeowners = [
+    '# Default owner',
+    '* @alicep',
+    'src/payments/ @bob@acme.com',
+    'src/payments/legacy/ @outside-contractor',
+  ].join('\n');
+
+  const rules = parseCodeowners(codeowners);
+  assert.equal(rules.length, 3);
+  assert.equal(matchCodeowners('src/payments/stripe.ts', rules)?.pattern, 'src/payments/');
+  assert.equal(matchCodeowners('src/payments/legacy/old.ts', rules)?.pattern, 'src/payments/legacy/');
+
+  // CODEOWNERS match takes precedence over git history
+  const fromCodeowners = suggestOwnerFromSignals({
+    filePath: 'src/payments/stripe.ts',
+    codeownersContent: codeowners,
+    recentCommits: [
+      { email: 'alice@acme.com', login: 'alicep', date: '2026-06-01T10:00:00Z' },
+      { email: 'alice@acme.com', login: 'alicep', date: '2026-06-02T10:00:00Z' },
+    ],
+    workspaceMembers: members,
+  });
+  assert.equal(fromCodeowners.source, 'codeowners');
+  assert.equal(fromCodeowners.suggestedMember?.userId, 2);
+
+  // Non-member CODEOWNERS rule falls back to recent git history among workspace members
+  const fallbackToHistory = suggestOwnerFromSignals({
+    filePath: 'src/payments/legacy/old.ts',
+    codeownersContent: codeowners,
+    recentCommits: [
+      { email: 'stranger@other.io', login: 'stranger', date: '2026-06-03T10:00:00Z' },
+      { email: 'alice@acme.com', login: 'alicep', date: '2026-06-01T10:00:00Z' },
+    ],
+    workspaceMembers: members,
+  });
+  assert.equal(fallbackToHistory.source, 'git_history');
+  assert.equal(fallbackToHistory.suggestedMember?.userId, 1);
+
+  // Only non-members in both CODEOWNERS and git history -> left unassigned
+  const noMatch = suggestOwnerFromSignals({
+    filePath: 'src/payments/legacy/old.ts',
+    codeownersContent: codeowners,
+    recentCommits: [{ email: 'stranger@other.io', login: 'stranger', date: '2026-06-03T10:00:00Z' }],
+    workspaceMembers: members,
+  });
+  assert.equal(noMatch.source, 'none');
+  assert.equal(noMatch.suggestedMember, null);
+});
+

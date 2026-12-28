@@ -257,10 +257,10 @@ export function SecurityAuthProvider({ children }: { children: ReactNode }) {
       throw err;
     }
   };
-  const connectGithubRepos = async (includePrivate = true): Promise<string | null> => {
+  const connectGithubRepos = async (_includePrivate = false): Promise<string | null> => {
     setAuthError(null);
     try {
-      const { accessToken } = await authorizeGithubReposPopup(includePrivate);
+      const { accessToken } = await authorizeGithubReposPopup(false);
       setGithubAccessToken(accessToken);
       return accessToken;
     } catch (err) {

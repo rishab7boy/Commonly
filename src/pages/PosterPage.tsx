@@ -3,7 +3,7 @@ import { ArrowLeft, Check, Copy, Download, Loader2 } from 'lucide-react';
 import { getApiUrl } from '../lib/apiBase';
 import type { AppRoute } from '../types/commonly';
 
-type PosterDay = 'day6' | 'day5' | 'day4' | 'day2' | 'day1';
+type PosterDay = 'day7' | 'day6' | 'day5' | 'day4' | 'day2' | 'day1';
 
 interface PosterMeta {
   id: PosterDay;
@@ -18,6 +18,36 @@ interface PosterMeta {
 }
 
 const POSTERS: Record<PosterDay, PosterMeta> = {
+  day7: {
+    id: 'day7',
+    label: 'Day 07/30',
+    title: 'Week 1 Recap · 3 Lessons',
+    subtitle: 'Building in public · Week 1 milestone poster',
+    src: '/commonly-day7-poster.png',
+    alt: 'Commonly Day 07/30 Building in Public poster — Week 1 Recap',
+    about:
+      'Day 07 marks one full week of building Commonly in public, turning feedback from comments into three concrete product lessons. Styled to match the Day 02–06 series system with a special “WEEK 1 · 7/30 ✓” milestone badge, cobalt highlight on “3 lessons.”, vertical connector dots through Lessons 1–3, midnight “WEEK 2 · UP NEXT” banner with cobalt arrow, and an exact 30-segment progress bar aligned symmetrically on Day 07.',
+    highlights: [
+      'Matches the series header (“BUILDING IN PUBLIC · DAY 07/30”), dark eyebrow pill, and cobalt highlight block on “3 lessons.” with clean line breathing room.',
+      'Adds a subtle “WEEK 1 · 7/30 ✓” milestone pill badge, balanced 2-line subheading, vertical connector rail, and cobalt arrow inside the dark Week 2 banner.',
+      'Aligns all 30 progress segments edge-to-edge with Days 1–6 in cobalt, Day 7 active in obsidian, and Days 8–30 in warm grey.',
+    ],
+    caption: `Week 1 done. 3 lessons.
+
+Seven days of posting. The best ideas didn’t come from me—they came straight from your comments.
+
+Lesson 1: One name per alert fixes most of it
+Lesson 2: Routing can matter more than due dates
+Lesson 3: Keep the tool list focused
+
+Week 2 starts tomorrow: your ideas go in. Keep them coming.
+
+Day 07/30 building Commonly in public.
+Next up (Day 8): Meet the Commonly AI.
+
+→ commonly.site
+#BuildingInPublic #AppSec #DevSecOps #Startup`,
+  },
   day6: {
     id: 'day6',
     label: 'Day 06/30',
@@ -153,7 +183,7 @@ For the next 30 days I’m building Commonly in public—so every alert gets an 
 };
 
 export function PosterPage({ onNavigate }: { onNavigate: (route: AppRoute) => void }) {
-  const [selectedDay, setSelectedDay] = useState<PosterDay>('day6');
+  const [selectedDay, setSelectedDay] = useState<PosterDay>('day7');
   const [downloading, setDownloading] = useState<'png' | 'jpg' | null>(null);
   const [copiedCaption, setCopiedCaption] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -211,7 +241,7 @@ export function PosterPage({ onNavigate }: { onNavigate: (route: AppRoute) => vo
             aria-label="Select poster day"
             className="inline-flex rounded-xl border border-neutral-200 bg-neutral-100 p-1 dark:border-neutral-800 dark:bg-neutral-900"
           >
-            {(['day6', 'day5', 'day4', 'day2', 'day1'] as const).map((day) => (
+            {(['day7', 'day6', 'day5', 'day4', 'day2', 'day1'] as const).map((day) => (
               <button
                 key={day}
                 type="button"

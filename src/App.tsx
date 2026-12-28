@@ -113,7 +113,8 @@ function AppInner() {
   const [commandOpen, setCommandOpen] = useState(false);
 
   const { toasts, pushToast, dismissToast } = useToasts();
-  const { firebaseUser, user, authLoading, profileLoading, activeOrg } = useSecurityAuth();
+  const { firebaseUser, user, authLoading, profileLoading, activeOrg, authError, refreshProfile, signOutUser } =
+    useSecurityAuth();
 
   const [language, setLanguage] = useState<Language>(() => {
     try {
@@ -191,18 +192,16 @@ function AppInner() {
     []
   );
 
-  // Redirect signed-in user visiting /auth automatically
+  // Redirect signed-in user visiting /auth straight to their profile (or profile setup)
   useEffect(() => {
     if (route === '/auth' && !authLoading && !profileLoading && firebaseUser && user) {
       if (!user.profileCompleted || !user.username) {
         navigate('/profile-setup');
-      } else if (activeOrg) {
-        navigate('/security');
       } else {
         navigate('/profile');
       }
     }
-  }, [activeOrg, authLoading, firebaseUser, navigate, profileLoading, route, user]);
+  }, [authLoading, firebaseUser, navigate, profileLoading, route, user]);
 
   const handleSearchProblem = async (query: string, mode: SearchMode = 'auto') => {
     const trimmed = query.trim();
@@ -467,7 +466,13 @@ function AppInner() {
 
         {route === '/documents' && <DocumentsPage initialTab={activeTab} prefill={toolPrefill} />}
 
-        {route === '/tools' && <ToolsPage initialTab={activeTab} prefill={toolPrefill} />}
+        {route === '/tools' && (
+          <ToolsPage
+            initialTab={activeTab}
+            prefill={toolPrefill}
+            onNavigate={(r) => navigate(r)}
+          />
+        )}
 
         {route === '/everyday-help' && (
           <EverydayHelpPage initialTab={activeTab} prefill={toolPrefill} />
@@ -482,7 +487,36 @@ function AppInner() {
             </div>
           ) : !firebaseUser ? (
             <AuthPage onNavigate={(r) => navigate(r)} onToast={pushToast} />
-          ) : !user?.profileCompleted || !user?.username ? (
+          ) : !user ? (
+            <div className="mx-auto flex min-h-[50vh] max-w-md flex-col items-center justify-center px-4 text-center">
+              <div className="w-full space-y-4 rounded-2xl border border-neutral-200 bg-white p-6 shadow-sm dark:border-neutral-800 dark:bg-[#111111]">
+                <h1 className="text-lg font-bold text-neutral-950 dark:text-white">
+                  Could not load your profile
+                </h1>
+                <p className="text-sm text-neutral-600 dark:text-neutral-400">
+                  {authError || 'We could not sync your account profile right now. Please retry.'}
+                </p>
+                <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => void refreshProfile()}
+                    className="inline-flex min-h-[40px] items-center justify-center rounded-xl bg-neutral-950 px-4 text-xs font-semibold text-white hover:bg-neutral-800 dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200"
+                  >
+                    Retry
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void signOutUser().then(() => navigate('/auth'));
+                    }}
+                    className="inline-flex min-h-[40px] items-center justify-center rounded-xl border border-neutral-300 bg-white px-4 text-xs font-semibold text-neutral-900 hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-950 dark:text-white dark:hover:bg-neutral-900"
+                  >
+                    Sign out
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : !user.profileCompleted || !user.username ? (
             <ProfileSetupPage onNavigate={(r) => navigate(r)} onToast={pushToast} />
           ) : (
             <ProfilePage onNavigate={(r) => navigate(r)} onToast={pushToast} />

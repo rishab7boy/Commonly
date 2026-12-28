@@ -3,19 +3,27 @@ import { PDFDocument } from 'pdf-lib';
 import {
   AlertCircle,
   ArrowDown,
+  ArrowRight,
   ArrowUp,
+  Briefcase,
+  Calculator,
   CheckCircle2,
   Download,
+  FileText,
   FileUp,
+  LifeBuoy,
   ShieldCheck,
   Trash2,
+  Wand2,
 } from 'lucide-react';
 import { downloadBytes } from '../utils/pdfExport';
 import { formatBytes, validateFileUpload } from '../utils/validation';
+import type { AppRoute } from '../types/commonly';
 
 interface ToolsPageProps {
   initialTab?: string;
   prefill?: Record<string, string>;
+  onNavigate?: (route: AppRoute) => void;
 }
 
 type ToolTab = 'image-to-pdf' | 'pdf-merge' | 'pdf-compress' | 'image-resize';
@@ -35,7 +43,7 @@ interface PdfMergeItem {
   pageCount: number;
 }
 
-export function ToolsPage({ initialTab, prefill }: ToolsPageProps) {
+export function ToolsPage({ initialTab, prefill, onNavigate }: ToolsPageProps) {
   const [activeTab, setActiveTab] = useState<ToolTab>(() => {
     if (
       initialTab === 'image-to-pdf' ||
@@ -477,17 +485,57 @@ export function ToolsPage({ initialTab, prefill }: ToolsPageProps) {
     <div className="animate-fade-up mx-auto max-w-6xl px-4 py-12 sm:px-6">
       <div className="max-w-3xl space-y-3">
         <p className="text-xs font-semibold tracking-wider text-neutral-500 dark:text-neutral-400">
-          BROWSER FILE TOOLS
+          FREE TOOLS &amp; UTILITIES
         </p>
         <h1 className="text-3xl font-bold tracking-tight text-neutral-950 sm:text-4xl dark:text-white">
-          Fast file tools that never leave your device
+          Everyday tools, all in one place
         </h1>
         <p className="text-base text-neutral-600 dark:text-neutral-300">
-          Convert images to PDF, merge PDFs, optimize file structure, or resize photos locally in your browser.
+          Jump to company ops, forms, documents, calculators, or use the local browser file tools below.
         </p>
       </div>
 
-      <div className="mt-6 flex items-start gap-3 rounded-2xl border border-neutral-200 bg-neutral-50 p-4 text-sm text-neutral-800 dark:border-neutral-800 dark:bg-[#121212] dark:text-neutral-200">
+      {onNavigate && (
+        <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+          {[
+            { route: '/workspace' as AppRoute, label: 'Business Ops', desc: 'PRDs, invoices, postmortems', icon: Briefcase },
+            { route: '/forms' as AppRoute, label: 'Forms', desc: 'PDF field explainer & autofill', icon: Wand2 },
+            { route: '/documents' as AppRoute, label: 'Documents', desc: 'Letters, cover notes, resumes', icon: FileText },
+            { route: '/calculators' as AppRoute, label: 'Calculators', desc: 'Planning & quick math', icon: Calculator },
+            { route: '/everyday-help' as AppRoute, label: 'Everyday Help', desc: 'Bills & complaint letters', icon: LifeBuoy },
+          ].map((item) => {
+            const Icon = item.icon;
+            return (
+              <button
+                key={item.route}
+                type="button"
+                onClick={() => onNavigate(item.route)}
+                className="group flex flex-col items-start justify-between rounded-2xl border border-neutral-200 bg-white p-4 text-left transition-colors hover:border-neutral-950 dark:border-neutral-800 dark:bg-[#111111] dark:hover:border-white"
+              >
+                <div className="flex w-full items-center justify-between">
+                  <Icon className="h-4 w-4 text-neutral-950 dark:text-white" aria-hidden="true" />
+                  <ArrowRight className="h-3.5 w-3.5 text-neutral-400 transition-transform group-hover:translate-x-0.5 group-hover:text-neutral-950 dark:group-hover:text-white" aria-hidden="true" />
+                </div>
+                <div className="mt-3">
+                  <p className="text-sm font-bold text-neutral-950 dark:text-white">{item.label}</p>
+                  <p className="mt-0.5 text-xs text-neutral-500 dark:text-neutral-400">{item.desc}</p>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      <div className="mt-10 border-t border-neutral-200 pt-8 dark:border-neutral-800">
+        <p className="text-xs font-semibold tracking-wider text-neutral-500 dark:text-neutral-400">
+          BROWSER FILE TOOLS
+        </p>
+        <h2 className="mt-1 text-xl font-bold tracking-tight text-neutral-950 dark:text-white">
+          Fast file tools that never leave your device
+        </h2>
+      </div>
+
+      <div className="mt-4 flex items-start gap-3 rounded-2xl border border-neutral-200 bg-neutral-50 p-4 text-sm text-neutral-800 dark:border-neutral-800 dark:bg-[#121212] dark:text-neutral-200">
         <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-neutral-950 dark:text-white" aria-hidden="true" />
         <p>
           <strong>Zero server uploads:</strong> All files are processed locally inside your browser memory. Max file size: 10 MB per file (JPG, PNG, or PDF).

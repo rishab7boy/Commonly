@@ -61,11 +61,8 @@ export function redactSecrets(input: string, maxLength = 2400): string {
   return result.trim().slice(0, maxLength);
 }
 
-export function maskSecretSample(raw: string): string {
-  const cleaned = (raw || '').trim();
-  if (!cleaned) return '[REDACTED]';
-  if (cleaned.length <= 8) return '[REDACTED]';
-  return `${cleaned.slice(0, 4)}****${cleaned.slice(-2)} [REDACTED]`;
+export function maskSecretSample(_raw: string): string {
+  return '[REDACTED]';
 }
 
 export function sanitizePlainText(input: unknown, maxLength = 500): string {

@@ -34,18 +34,18 @@ export function Layout({
 
   const primaryNav: Array<{ route: AppRoute; label: string }> = [
     { route: '/', label: t.nav.home },
-    { route: '/workspace', label: t.nav.workspace },
-    { route: '/forms', label: t.nav.forms },
-    { route: '/documents', label: t.nav.documents },
+    { route: '/security', label: 'Security' },
+    { route: '/trust', label: 'Trust' },
     { route: '/tools', label: t.nav.tools },
   ];
 
   const secondaryNav: Array<{ route: AppRoute; label: string }> = [
     ...(firebaseUser ? [{ route: '/profile' as AppRoute, label: 'My Profile' }] : []),
-    { route: '/security', label: 'Dashboard' },
+    { route: '/workspace', label: t.nav.workspace },
+    { route: '/forms', label: t.nav.forms },
+    { route: '/documents', label: t.nav.documents },
     { route: '/calculators', label: t.nav.calculators },
     { route: '/everyday-help', label: t.nav.everydayHelp },
-    { route: '/intro', label: 'Intro Video' },
   ];
 
   const infoLinks: Array<{ route: AppRoute; label: string }> = [

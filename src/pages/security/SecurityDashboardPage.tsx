@@ -97,7 +97,27 @@ interface DashboardOverviewData {
     repoFullName: string;
     status: string;
     isDemo: boolean;
+    assigneeUserId?: number | null;
+    dueDate?: string | null;
+    remediation?: string;
+    description?: string;
   }>;
+  nextFinding?: {
+    id: number;
+    findingCode: string;
+    title: string;
+    severity: string;
+    priorityScore: number;
+    priorityBucket: string;
+    priorityAction: string;
+    repoFullName: string;
+    status: string;
+    isDemo: boolean;
+    assigneeUserId?: number | null;
+    dueDate?: string | null;
+    remediation?: string;
+    description?: string;
+  } | null;
   recentActivity: Array<{
     id: number;
     actorEmail: string;
@@ -123,15 +143,31 @@ export function SecurityDashboardPage({
   const [data, setData] = useState<DashboardOverviewData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [members, setMembers] = useState<Array<{ userId: number | null; invitedEmail: string; displayName: string | null }>>([]);
+  const [actionMode, setActionMode] = useState<'none' | 'handoff' | 'accept'>('none');
+  const [handoffUserId, setHandoffUserId] = useState('');
+  const [acceptReason, setAcceptReason] = useState('');
+  const [acceptExpires, setAcceptExpires] = useState('');
+  const [actionBusy, setActionBusy] = useState(false);
+  const [actionMessage, setActionMessage] = useState<string | null>(null);
+
+  const isLeadOrAdmin = activeOrg?.role === 'admin' || activeOrg?.role === 'security_lead';
 
   const loadDashboard = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await apiFetch(`/api/security/dashboard?scope=${scope}`);
+      const [res, teamRes] = await Promise.all([
+        apiFetch(`/api/security/dashboard?scope=${scope}`),
+        apiFetch('/api/security/team'),
+      ]);
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Failed to load security overview.');
       setData(json);
+      if (teamRes.ok) {
+        const teamJson = await teamRes.json();
+        setMembers(Array.isArray(teamJson.members) ? teamJson.members : []);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load dashboard.');
     } finally {
@@ -146,6 +182,50 @@ export function SecurityDashboardPage({
   const markNotificationsRead = async () => {
     await apiFetch('/api/security/notifications/read-all', { method: 'POST' });
     void loadDashboard();
+  };
+
+  const handleHandoff = async (findingId: number) => {
+    if (!handoffUserId) return;
+    setActionBusy(true);
+    setActionMessage(null);
+    try {
+      const res = await apiFetch(`/api/security/findings/${findingId}/assign`, {
+        method: 'PATCH',
+        body: JSON.stringify({ assigneeUserId: Number(handoffUserId) }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || 'Could not hand off finding.');
+      setActionMode('none');
+      setHandoffUserId('');
+      setActionMessage('Owner updated.');
+      await loadDashboard();
+    } catch (err) {
+      setActionMessage(err instanceof Error ? err.message : 'Hand off failed.');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleAcceptRisk = async (findingId: number) => {
+    setActionBusy(true);
+    setActionMessage(null);
+    try {
+      const res = await apiFetch(`/api/security/findings/${findingId}/accept-risk`, {
+        method: 'POST',
+        body: JSON.stringify({ reason: acceptReason, expiresAt: acceptExpires }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || 'Could not accept risk.');
+      setActionMode('none');
+      setAcceptReason('');
+      setAcceptExpires('');
+      setActionMessage('Risk accepted with expiry date.');
+      await loadDashboard();
+    } catch (err) {
+      setActionMessage(err instanceof Error ? err.message : 'Risk acceptance failed.');
+    } finally {
+      setActionBusy(false);
+    }
   };
 
   if (loading && !data) {
@@ -224,6 +304,136 @@ export function SecurityDashboardPage({
           </button>
         </div>
       </div>
+
+      {/* Single Next Finding Card */}
+      {(() => {
+        const next = data.nextFinding ?? data.topPriorityFindings[0] ?? null;
+        if (!next) {
+          return (
+            <div className="rounded-2xl border border-neutral-200 bg-white p-6 dark:border-neutral-800 dark:bg-[#111111]">
+              <div className="flex items-center gap-3">
+                <CheckCircle2 className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
+                <div>
+                  <h2 className="text-base font-bold text-neutral-950 dark:text-white">
+                    No open issues found
+                  </h2>
+                  <p className="text-xs text-neutral-600 dark:text-neutral-400">
+                    Connect a repository or run a scan to check for security findings.
+                  </p>
+                </div>
+              </div>
+            </div>
+          );
+        }
+        return (
+          <section className="rounded-2xl border border-neutral-950/15 bg-white p-6 space-y-4 dark:border-neutral-700 dark:bg-[#111111]">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div className="min-w-0 flex-1 space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-neutral-500 dark:text-neutral-400">
+                    Next finding to handle
+                  </span>
+                  <SeverityTag severity={next.severity} />
+                  <StatusTag status={next.status} />
+                  <DemoDataMarker isDemo={next.isDemo} />
+                </div>
+                <h2 className="text-lg font-bold text-neutral-950 dark:text-white">
+                  {next.title}
+                </h2>
+                <p className="text-xs text-neutral-600 dark:text-neutral-400">
+                  {next.repoFullName} · {next.priorityAction || next.priorityBucket}
+                  {next.dueDate ? ` · Due ${next.dueDate}` : ''}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => onNavigate(`/security/findings/${next.id}` as AppRoute)}
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-neutral-950 px-4 text-xs font-semibold text-white hover:bg-neutral-800 dark:bg-white dark:text-neutral-950"
+                >
+                  <span>Fix</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+                {isLeadOrAdmin && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setActionMode((m) => (m === 'handoff' ? 'none' : 'handoff'))}
+                      className="inline-flex min-h-[38px] items-center rounded-xl border border-neutral-300 bg-white px-3.5 text-xs font-semibold text-neutral-900 hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
+                    >
+                      Hand off
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActionMode((m) => (m === 'accept' ? 'none' : 'accept'))}
+                      className="inline-flex min-h-[38px] items-center rounded-xl border border-neutral-300 bg-white px-3.5 text-xs font-semibold text-neutral-900 hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
+                    >
+                      Accept risk
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+
+            {actionMode === 'handoff' && isLeadOrAdmin && (
+              <div className="flex flex-wrap items-center gap-2 border-t border-neutral-200 pt-3 dark:border-neutral-800">
+                <select
+                  value={handoffUserId}
+                  onChange={(e) => setHandoffUserId(e.target.value)}
+                  className="min-w-[220px] rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs dark:border-neutral-700 dark:bg-neutral-950 dark:text-white"
+                >
+                  <option value="">Choose workspace member...</option>
+                  {members
+                    .filter((m) => m.userId !== null)
+                    .map((m) => (
+                      <option key={m.userId} value={String(m.userId)}>
+                        {m.displayName || m.invitedEmail} ({m.invitedEmail})
+                      </option>
+                    ))}
+                </select>
+                <button
+                  type="button"
+                  disabled={!handoffUserId || actionBusy}
+                  onClick={() => void handleHandoff(next.id)}
+                  className="rounded-xl bg-neutral-950 px-3.5 py-2 text-xs font-semibold text-white disabled:opacity-50 dark:bg-white dark:text-neutral-950"
+                >
+                  Confirm hand off
+                </button>
+              </div>
+            )}
+
+            {actionMode === 'accept' && isLeadOrAdmin && (
+              <div className="grid gap-2 border-t border-neutral-200 pt-3 sm:grid-cols-12 dark:border-neutral-800">
+                <input
+                  type="text"
+                  value={acceptReason}
+                  onChange={(e) => setAcceptReason(e.target.value)}
+                  placeholder="Business reason (at least 10 characters)"
+                  className="sm:col-span-6 rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs dark:border-neutral-700 dark:bg-neutral-950 dark:text-white"
+                />
+                <input
+                  type="date"
+                  value={acceptExpires}
+                  onChange={(e) => setAcceptExpires(e.target.value)}
+                  className="sm:col-span-3 rounded-xl border border-neutral-300 bg-white px-3 py-2 text-xs dark:border-neutral-700 dark:bg-neutral-950 dark:text-white"
+                />
+                <button
+                  type="button"
+                  disabled={acceptReason.trim().length < 10 || !acceptExpires || actionBusy}
+                  onClick={() => void handleAcceptRisk(next.id)}
+                  className="sm:col-span-3 rounded-xl bg-neutral-950 px-3.5 py-2 text-xs font-semibold text-white disabled:opacity-50 dark:bg-white dark:text-neutral-950"
+                >
+                  Confirm accept risk
+                </button>
+              </div>
+            )}
+
+            {actionMessage && (
+              <p className="text-xs font-medium text-neutral-700 dark:text-neutral-300">{actionMessage}</p>
+            )}
+          </section>
+        );
+      })()}
 
       {/* Explicit honesty disclosure if sample data is included */}
       {c.demoFindingsCount > 0 && scope !== 'real' && (

@@ -825,7 +825,7 @@ export function registerEnterpriseRoutes(router: Router): void {
           completedAt: allDone ? new Date() : null,
           updatedAt: new Date(),
         })
-        .where(eq(playbookRuns.id, run.id))
+        .where(and(eq(playbookRuns.id, run.id), eq(playbookRuns.orgId, req.orgContext!.orgId)))
         .returning();
 
       await logAuditEvent({
@@ -910,7 +910,7 @@ export function registerEnterpriseRoutes(router: Router): void {
         await db
           .update(playbookRuns)
           .set({ ticketStubJson: JSON.stringify(ticket), updatedAt: new Date() })
-          .where(eq(playbookRuns.id, run.id));
+          .where(and(eq(playbookRuns.id, run.id), eq(playbookRuns.orgId, req.orgContext!.orgId)));
       }
 
       await logAuditEvent({
@@ -1085,7 +1085,7 @@ export function registerEnterpriseRoutes(router: Router): void {
           currentVersion: answer ? nextVersion : existing.currentVersion,
           updatedAt: new Date(),
         })
-        .where(eq(answerLibraryEntries.id, entryId))
+        .where(and(eq(answerLibraryEntries.id, entryId), eq(answerLibraryEntries.orgId, req.orgContext!.orgId)))
         .returning();
 
       if (answer) {
@@ -1459,7 +1459,7 @@ export function registerEnterpriseRoutes(router: Router): void {
       await db
         .update(complianceControls)
         .set({ status: 'evidence_attached', updatedAt: new Date() })
-        .where(eq(complianceControls.id, controlId));
+        .where(and(eq(complianceControls.id, controlId), eq(complianceControls.orgId, req.orgContext!.orgId)));
 
       await logAuditEvent({
         orgId: req.orgContext!.orgId,
@@ -1590,7 +1590,7 @@ export function registerEnterpriseRoutes(router: Router): void {
           lastCompletedAt: allDone ? new Date() : existing.lastCompletedAt,
           updatedAt: new Date(),
         })
-        .where(eq(recurringTasks.id, id))
+        .where(and(eq(recurringTasks.id, id), eq(recurringTasks.orgId, req.orgContext!.orgId)))
         .returning();
 
       res.json({ task: { ...updated, checklist } });

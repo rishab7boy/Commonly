@@ -143,7 +143,6 @@ export function AiAssistantWidget({
       const payload = {
         currentRoute,
         messages: nextMessages.slice(-12).map((m) => ({ role: m.role, text: m.text })),
-        ...(isAgentMode && githubAccessToken ? { githubToken: githubAccessToken } : {}),
         ...(isAgentMode && githubUserId ? { githubUserId } : {}),
       };
 

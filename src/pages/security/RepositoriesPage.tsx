@@ -79,6 +79,14 @@ export function RepositoriesPage({
   const [ghError, setGhError] = useState<string | null>(null);
   const [ghFilter, setGhFilter] = useState('');
   const [ghScanningFullName, setGhScanningFullName] = useState<string | null>(null);
+  const [ghAppStatus, setGhAppStatus] = useState<{
+    configured: boolean;
+    oauthConfigured: boolean;
+    appSlug: string | null;
+  } | null>(null);
+  const [installingApp, setInstallingApp] = useState(false);
+
+  const isAdmin = activeOrg?.role === 'admin';
 
   const loadRepos = useCallback(async () => {
     setLoading(true);
@@ -95,8 +103,61 @@ export function RepositoriesPage({
   }, [apiFetch, onToast]);
 
   useEffect(() => {
-    if (activeOrg) void loadRepos();
-  }, [activeOrg, loadRepos]);
+    if (!activeOrg) return;
+    void loadRepos();
+    void (async () => {
+      try {
+        const res = await apiFetch('/api/security/integrations/github');
+        if (res.ok) {
+          const json = await res.json();
+          if (json.githubApp) {
+            setGhAppStatus({
+              configured: Boolean(json.githubApp.configured),
+              oauthConfigured: Boolean(json.githubApp.oauthConfigured),
+              appSlug: json.githubApp.appSlug || null,
+            });
+          }
+        }
+      } catch {
+        // leave null
+      }
+    })();
+
+    // Surface redirect status from /api/integrations/github/callback
+    const params = new URLSearchParams(window.location.search);
+    const ghResult = params.get('github');
+    if (ghResult) {
+      if (ghResult === 'connected') {
+        const count = params.get('count') || '0';
+        onToast(`GitHub App verified and connected (${count} repositor${count === '1' ? 'y' : 'ies'} linked).`, 'success');
+      } else if (ghResult === 'verify_required') {
+        onToast('Verification state was missing or expired. Nothing was linked—please start the install flow again as an admin.', 'error');
+      } else if (ghResult === 'already_claimed') {
+        onToast('That GitHub App installation is already linked to another workspace.', 'error');
+      } else if (ghResult === 'forbidden') {
+        onToast('Only a workspace admin can link a GitHub App installation.', 'error');
+      } else {
+        onToast('Could not complete GitHub App verification. Please retry.', 'error');
+      }
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+  }, [activeOrg, apiFetch, loadRepos, onToast]);
+
+  const handleStartGitHubAppInstall = async () => {
+    setInstallingApp(true);
+    try {
+      const res = await apiFetch('/api/security/integrations/github/install-url');
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.installUrl) {
+        throw new Error(json.error || 'GitHub App is not configured on the server yet.');
+      }
+      window.location.assign(json.installUrl);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Could not start GitHub App install.', 'error');
+    } finally {
+      setInstallingApp(false);
+    }
+  };
 
   const handleConnectPublic = async (e: FormEvent) => {
     e.preventDefault();
@@ -163,12 +224,12 @@ export function RepositoriesPage({
     setGhLoading(true);
     setGhError(null);
     try {
-      const token = await connectGithubRepos(true);
+      const token = await connectGithubRepos(false);
       if (!token) {
-        throw new Error('GitHub did not return an access token. Please try again.');
+        throw new Error('GitHub did not return a session token. Please try again.');
       }
       await loadMyGitHubRepos(token);
-      onToast('GitHub private & public repositories loaded for this session.', 'success');
+      onToast('GitHub public repositories loaded (read-only identity scopes only).', 'success');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'GitHub authorization failed.';
       setGhError(msg);
@@ -200,7 +261,6 @@ export function RepositoriesPage({
         method: 'POST',
         body: JSON.stringify({
           mode: 'real',
-          ...(githubAccessToken ? { githubToken: githubAccessToken } : {}),
         }),
       });
       const scanJson = await scanRes.json();
@@ -239,7 +299,6 @@ export function RepositoriesPage({
         method: 'POST',
         body: JSON.stringify({
           mode,
-          ...(mode === 'real' && githubAccessToken ? { githubToken: githubAccessToken } : {}),
         }),
       });
       const json = await res.json();
@@ -436,7 +495,7 @@ export function RepositoriesPage({
                 className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-neutral-950 px-3.5 text-xs font-semibold text-white hover:bg-neutral-800 disabled:opacity-50 dark:bg-white dark:text-neutral-950"
               >
                 <Lock className="h-3.5 w-3.5" />
-                <span>{githubUserId ? 'Load Private Repos' : 'Connect GitHub Account'}</span>
+                <span>{githubUserId ? 'Refresh GitHub Identity' : 'Connect GitHub (Public)'}</span>
               </button>
             ) : (
               <button
@@ -451,8 +510,33 @@ export function RepositoriesPage({
                 Clear session token
               </button>
             )}
+            {isAdmin && (
+              <button
+                type="button"
+                disabled={installingApp || !ghAppStatus?.oauthConfigured}
+                onClick={() => void handleStartGitHubAppInstall()}
+                title={
+                  ghAppStatus?.oauthConfigured
+                    ? 'Install the read-only GitHub App (Contents: read, Metadata: read)'
+                    : 'GitHub App credentials are not configured on the server yet.'
+                }
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-neutral-950 px-3.5 text-xs font-semibold text-white hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-white dark:text-neutral-950"
+              >
+                {installingApp ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Lock className="h-3.5 w-3.5" />}
+                <span>
+                  {ghAppStatus?.oauthConfigured
+                    ? 'Install GitHub App (Read-Only)'
+                    : 'GitHub App not configured'}
+                </span>
+              </button>
+            )}
           </div>
         </div>
+        {ghAppStatus && !ghAppStatus.oauthConfigured && (
+          <p className="rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs text-neutral-600 dark:border-neutral-800 dark:bg-neutral-900/60 dark:text-neutral-400">
+            Private repositories require the read-only GitHub App (Contents: read, Metadata: read). Add the server environment variables (`GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_APP_PRIVATE_KEY`, `GITHUB_WEBHOOK_SECRET`, `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`) to enable installation.
+          </p>
+        )}
 
         {ghError && (
           <p className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-900 dark:bg-red-950/50 dark:text-red-300">
@@ -479,7 +563,7 @@ export function RepositoriesPage({
               </div>
             ) : ghRepos.length === 0 ? (
               <p className="py-2 text-xs text-neutral-500">
-                No repositories found yet. If all your repos are private, click <strong>Load Private Repos</strong> above.
+                No public repositories found. Private repositories use the read-only GitHub App (Contents: read, Metadata: read) rather than broad OAuth write scopes.
               </p>
             ) : (
               <div className="max-h-72 overflow-y-auto divide-y divide-neutral-200 rounded-xl border border-neutral-200 dark:divide-neutral-800 dark:border-neutral-800">

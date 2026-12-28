@@ -117,19 +117,15 @@ export function RepositoryDetailPage({
         osvJson = JSON.parse(osvInput);
       }
 
-      const manualToken = mode === 'real' && ephemeralToken.trim() ? ephemeralToken.trim() : undefined;
-      const tokenToSend = manualToken || (mode === 'real' && githubAccessToken ? githubAccessToken : undefined);
       const res = await apiFetch(`/api/security/repositories/${repoId}/scan`, {
         method: 'POST',
         body: JSON.stringify({
           mode,
           trivyJson,
           osvJson,
-          ...(tokenToSend ? { githubToken: tokenToSend } : {}),
         }),
       });
-      // Always clear manually entered one-time token from memory immediately after dispatch
-      if (manualToken) {
+      if (ephemeralToken) {
         setEphemeralToken('');
       }
       const json = await res.json();

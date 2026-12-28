@@ -396,33 +396,33 @@ export function HomePage({
         <div className="relative z-10 mx-auto max-w-6xl px-4 pt-14 pb-14 sm:px-6 sm:pt-20 sm:pb-16">
           <div className="max-w-3xl space-y-5">
             <p className="cinematic-hero-step cinematic-hero-step-1 text-xs font-extrabold uppercase tracking-[0.14em] text-[#E11D48] dark:text-[#FB7185]">
-              COMMONLY · UNIFIED WORKSPACE FOR TEAMS
+              COMMONLY · FREE FOR STARTUP TEAMS
             </p>
             <h1 className="cinematic-hero-step cinematic-hero-step-2 text-4xl font-bold tracking-tight text-neutral-950 sm:text-5xl md:text-[3.4rem] md:leading-[1.08] [text-wrap:balance] dark:text-white">
-              Know your risks. Fix them before they become incidents.
+              Every security finding gets one owner, and proof it was fixed.
             </h1>
             <p className="cinematic-hero-step cinematic-hero-step-3 text-base leading-relaxed text-neutral-600 sm:text-lg dark:text-neutral-300">
-              Commonly brings practical problem-solving into one place—helping companies discover and fix risks, monitor repositories, understand issues with AI, create documents, auto-fill forms, and run day-to-day workflows smoothly.
+              Connect a repository, see what matters first, assign one named owner, and keep the evidence when a clean rescan verifies the fix. Everything is free to use—with zero paywalls or hidden tiers.
             </p>
 
             <div className="cinematic-hero-step cinematic-hero-step-4 flex flex-wrap items-center gap-3 pt-2">
               <button
                 type="button"
-                onClick={() => onNavigateWithTab(firebaseUser ? '/security' : '/auth')}
+                onClick={() => onNavigateWithTab(firebaseUser ? '/security/repositories' : '/auth')}
                 className="inline-flex min-h-[46px] items-center gap-2 rounded-xl bg-neutral-950 px-5 text-sm font-semibold text-white whitespace-nowrap transition-colors hover:bg-neutral-800 active:scale-[0.985] dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200"
               >
-                <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-                <span>{firebaseUser ? 'Open Dashboard' : 'Launch Workspace'}</span>
+                <FolderGit2 className="h-4 w-4" aria-hidden="true" />
+                <span>Connect GitHub free</span>
                 <ArrowRight className="h-4 w-4" aria-hidden="true" />
               </button>
 
               <button
                 type="button"
-                onClick={() => onNavigateWithTab('/workspace', 'prd')}
+                onClick={() => onNavigateWithTab('/trust')}
                 className="inline-flex min-h-[46px] items-center gap-2 rounded-xl border border-neutral-300 bg-white px-5 text-sm font-semibold text-neutral-950 whitespace-nowrap transition-colors hover:border-neutral-400 hover:bg-neutral-50 active:scale-[0.985] dark:border-neutral-700 dark:bg-neutral-950 dark:text-white dark:hover:bg-neutral-900"
               >
-                <Briefcase className="h-4 w-4" aria-hidden="true" />
-                <span>Company Ops Tools</span>
+                <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+                <span>How we protect data</span>
               </button>
             </div>
 

@@ -1012,7 +1012,7 @@ export async function resolveProblem(
       return {
         ...localResult,
         aiUnavailable: true,
-        note: 'Using instant browser routing (AI upgrade unavailable).',
+        note: 'Using instant browser routing (AI unavailable).',
       };
     }
 
@@ -1021,7 +1021,7 @@ export async function resolveProblem(
       return {
         ...localResult,
         aiUnavailable: true,
-        note: 'Using instant browser routing (AI upgrade unavailable).',
+        note: 'Using instant browser routing (AI unavailable).',
       };
     }
 
@@ -1049,7 +1049,7 @@ export async function resolveProblem(
     return {
       ...localResult,
       aiUnavailable: true,
-      note: 'Using instant browser routing (AI upgrade unavailable).',
+      note: 'Using instant browser routing (AI unavailable).',
     };
   } finally {
     globalThis.clearTimeout(timeoutId);

@@ -12,7 +12,7 @@ export function TrustPage({ onNavigate }: { onNavigate: (route: AppRoute) => voi
     {
       icon: EyeOff,
       title: 'Secret Redaction & Env-Only Keys',
-      body: 'API keys and server credentials live only in runtime environment variables. Scanner evidence and comments pass through a redactor that strips known token patterns (GitHub tokens, AWS keys, private keys, database URIs) before storage.',
+      body: 'API keys and server credentials live only in runtime environment variables. Matched secrets in live or uploaded scans are replaced completely with [REDACTED] — zero characters of any raw secret are stored, logged, emailed, or sent to AI.',
     },
     {
       icon: Server,
@@ -21,8 +21,8 @@ export function TrustPage({ onNavigate }: { onNavigate: (route: AppRoute) => voi
     },
     {
       icon: ShieldCheck,
-      title: 'Transport, Headers & Rate Limiting',
-      body: 'Responses include Content-Security-Policy, X-Content-Type-Options: nosniff, Referrer-Policy, Permissions-Policy, and Strict-Transport-Security in production. API and AI endpoints enforce sliding-window per-IP rate limits.',
+      title: 'Transport, Headers & Fair-Use Rate Limiting',
+      body: 'Responses include Content-Security-Policy, X-Content-Type-Options: nosniff, Referrer-Policy, Permissions-Policy, and Strict-Transport-Security in production. Scan and AI endpoints enforce per-user/org fair-use limits plus a global daily AI cap.',
     },
     {
       icon: FileCheck2,

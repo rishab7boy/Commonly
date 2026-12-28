@@ -40,6 +40,7 @@ import {
 import { getGitHubAppConfig, getGitHubInstallationToken, listInstallationRepositories } from './githubService.ts';
 import { runLiveGitHubAndOsvScan, type LiveScanResult } from './liveRepoScanner.ts';
 import { redactSecrets, sanitizePlainText } from './secretRedactor.ts';
+import { evaluateAutoCloseEligibility } from './verificationPolicy.ts';
 import {
   meetsSeverityThreshold,
   parseNotificationSettings,
@@ -255,8 +256,21 @@ async function persistNormalizedScanFindings(params: {
   isDemo: boolean;
   actorUserId?: number | null;
   actorEmail?: string;
+  verification?: {
+    branch: string;
+    isComplete: boolean;
+    truncated?: boolean;
+    rateLimited?: boolean;
+    coveredFiles?: string[];
+    /** Full repository blob path list from a complete non-truncated tree scan (used to detect deleted files). */
+    presentPaths?: string[];
+  };
 }) {
   const { orgId, repositoryId, scanJobId, findings, isDemo } = params;
+  const scanBranch = (params.verification?.branch ?? '').trim();
+  if (!scanBranch) {
+    throw new Error('Scan branch is required for persisting scan findings.');
+  }
   const now = new Date();
   const seenFingerprints: string[] = [];
 
@@ -297,7 +311,11 @@ async function persistNormalizedScanFindings(params: {
     let findingId: number;
 
     if (existing) {
-      const nextStatus = isClosedFindingStatus(existing.status) ? 'open' : existing.status;
+      const wasClosed = isClosedFindingStatus(existing.status);
+      const hadRotationConfirmed = Boolean(existing.rotationConfirmedAt);
+      const isSecret = existing.findingType === 'secret' || item.findingType === 'secret';
+      const shouldReopen = wasClosed || (isSecret && hadRotationConfirmed);
+      const nextStatus = shouldReopen ? 'open' : existing.status;
       const isDuplicateAlert = existing.fingerprint !== item.fingerprint;
       const ageDays = Math.max(
         0,
@@ -331,17 +349,41 @@ async function persistNormalizedScanFindings(params: {
           priorityAction: item.priorityAction || recalculated.recommendedAction,
           priorityReasonsJson: JSON.stringify(item.priorityReasons),
           dedupeKey,
+          branch: scanBranch,
           mergedCount: isDuplicateAlert ? (existing.mergedCount || 1) + 1 : Math.max(1, existing.mergedCount || 1),
           status: nextStatus,
-          resolvedAt: nextStatus === 'open' ? null : existing.resolvedAt,
-          fixedAt: nextStatus === 'open' ? null : existing.fixedAt,
-          verifiedAt: nextStatus === 'open' ? null : existing.verifiedAt,
+          resolvedAt: shouldReopen ? null : existing.resolvedAt,
+          fixedAt: shouldReopen ? null : existing.fixedAt,
+          verifiedAt: shouldReopen ? null : existing.verifiedAt,
+          ...(isSecret && hadRotationConfirmed
+            ? {
+                rotationConfirmedAt: null,
+                rotationConfirmedByUserId: null,
+              }
+            : {}),
           lastDetectedAt: now,
           updatedAt: now,
         })
         .where(and(eq(securityFindings.id, existing.id), eq(securityFindings.orgId, orgId)))
         .returning();
       findingId = updated.id;
+
+      if (shouldReopen) {
+        await logAuditEvent({
+          orgId,
+          actorUserId: params.actorUserId ?? null,
+          actorEmail: params.actorEmail || 'system',
+          action: isSecret && hadRotationConfirmed ? 'finding.secret_redetected_rotation_cleared' : 'finding.reopened_redetected',
+          resourceType: 'security_finding',
+          resourceId: existing.id,
+          details: {
+            findingCode: existing.findingCode,
+            previousStatus: existing.status,
+            branch: scanBranch,
+            clearedRotationConfirmation: isSecret && hadRotationConfirmed,
+          },
+        });
+      }
     } else {
       const shortCode = `CMN-${item.sourceScanner === 'trivy' ? 'TRV' : 'OSV'}-${item.fingerprint.slice(0, 6).toUpperCase()}`;
       const { dueDate, slaDays } = computeDueDateFromSla(item.severity, slaPolicy, now);
@@ -376,6 +418,7 @@ async function persistNormalizedScanFindings(params: {
           priorityReasonsJson: JSON.stringify(item.priorityReasons),
           status: 'open',
           dueDate,
+          branch: scanBranch,
           isDemo,
           firstDetectedAt: now,
           lastDetectedAt: now,
@@ -405,7 +448,9 @@ async function persistNormalizedScanFindings(params: {
     });
   }
 
-  // Verification pass: resolve previously active findings in same repo & demo flag that were absent in this complete scan
+  // Verification pass: only auto-close when the same scanner completed cleanly for the
+  // same repo, branch, and covered files. Failed/partial/truncated/rate-limited scans close
+  // nothing, and leaked secrets stay open until a person confirms rotation.
   const activeInRepo = await db
     .select()
     .from(securityFindings)
@@ -420,13 +465,85 @@ async function persistNormalizedScanFindings(params: {
 
   const seenSet = new Set(seenFingerprints);
   let verifiedResolvedCount = 0;
-  for (const prev of activeInRepo) {
-    if (!seenSet.has(prev.fingerprint)) {
-      await db
-        .update(securityFindings)
-        .set({ status: 'verified', verifiedAt: now, fixedAt: prev.fixedAt ?? now, resolvedAt: now, updatedAt: now })
-        .where(and(eq(securityFindings.id, prev.id), eq(securityFindings.orgId, orgId)));
-      verifiedResolvedCount++;
+  let skippedSecretCount = 0;
+
+  if (activeInRepo.length > 0 && params.verification) {
+    const activeIds = activeInRepo.map((f) => f.id);
+    const occRows = await db
+      .select({
+        findingId: findingOccurrences.findingId,
+        filePath: findingOccurrences.filePath,
+      })
+      .from(findingOccurrences)
+      .where(
+        and(
+          eq(findingOccurrences.orgId, orgId),
+          inArray(findingOccurrences.findingId, activeIds)
+        )
+      );
+
+    const filesByFinding = new Map<number, string[]>();
+    for (const occ of occRows) {
+      const list = filesByFinding.get(occ.findingId) ?? [];
+      if (occ.filePath && !list.includes(occ.filePath)) list.push(occ.filePath);
+      filesByFinding.set(occ.findingId, list);
+    }
+
+    const normalizeRelPath = (p: string) => p.trim().replace(/^\.\/+/, '').replace(/^\/+/, '').toLowerCase();
+    const canConfirmDeletions =
+      params.verification.isComplete &&
+      !params.verification.truncated &&
+      Array.isArray(params.verification.presentPaths);
+    const presentSet = canConfirmDeletions
+      ? new Set(params.verification.presentPaths!.map(normalizeRelPath))
+      : null;
+
+    for (const prev of activeInRepo) {
+      const recordedPaths = filesByFinding.get(prev.id) ?? [];
+      const filePaths = recordedPaths.length > 0 ? recordedPaths : [prev.packageOrFile];
+      const deletedFiles = presentSet
+        ? filePaths.filter((fp) => {
+            const norm = normalizeRelPath(fp);
+            return Boolean(norm) && !presentSet.has(norm);
+          })
+        : undefined;
+
+      const decision = evaluateAutoCloseEligibility(
+        {
+          id: prev.id,
+          repositoryId: prev.repositoryId,
+          sourceScanner: prev.sourceScanner,
+          findingType: prev.findingType,
+          status: prev.status,
+          isDemo: prev.isDemo,
+          branch: prev.branch ?? null,
+          filePaths,
+          rotationConfirmed: Boolean(prev.rotationConfirmedAt),
+        },
+        {
+          status: 'completed',
+          repositoryId,
+          branch: scanBranch,
+          isDemo,
+          isComplete: params.verification.isComplete,
+          truncated: params.verification.truncated,
+          rateLimited: params.verification.rateLimited,
+          completedScanners: params.scannersRun,
+          coveredFiles: params.verification.coveredFiles,
+          deletedFiles,
+          stillDetected: seenSet.has(prev.fingerprint),
+        }
+      );
+
+      if (decision.shouldClose) {
+        await db
+          .update(securityFindings)
+          .set({ status: 'verified', verifiedAt: now, fixedAt: prev.fixedAt ?? now, resolvedAt: now, updatedAt: now })
+          .where(and(eq(securityFindings.id, prev.id), eq(securityFindings.orgId, orgId)));
+        verifiedResolvedCount++;
+      } else if (!seenSet.has(prev.fingerprint) && prev.findingType === 'secret') {
+        skippedSecretCount++;
+      }
     }
   }
 
@@ -454,6 +571,7 @@ async function persistNormalizedScanFindings(params: {
     medium: findings.filter((f) => f.severity === 'medium').length,
     low: findings.filter((f) => f.severity === 'low').length,
     verifiedResolvedCount,
+    skippedSecretCount,
   };
 }
 
@@ -473,6 +591,7 @@ export async function executeDemoScanForRepo(params: {
     throw new Error('Repository not found in your organisation.');
   }
 
+  const demoBranch = (repo.defaultBranch || 'main').trim() || 'main';
   const startedAt = new Date();
   const [job] = await db
     .insert(scanJobs)
@@ -482,6 +601,8 @@ export async function executeDemoScanForRepo(params: {
       scanner: 'combined',
       status: 'running',
       trigger: 'demo',
+      branch: demoBranch,
+      isComplete: false,
       isDemo: true,
       startedAt,
       createdByUserId: params.userId ?? null,
@@ -504,6 +625,10 @@ export async function executeDemoScanForRepo(params: {
     isDemo: true,
     actorUserId: params.userId,
     actorEmail: params.userEmail,
+    verification: {
+      branch: demoBranch,
+      isComplete: false,
+    },
   });
 
   const completedAt = new Date();
@@ -513,9 +638,11 @@ export async function executeDemoScanForRepo(params: {
     .update(scanJobs)
     .set({
       status: 'completed',
+      branch: demoBranch,
+      isComplete: false,
       completedAt,
       durationMs,
-      summaryJson: JSON.stringify({ ...summary, mode: 'demonstration', note: 'Sample Trivy + OSV-Scanner output' }),
+      summaryJson: JSON.stringify({ ...summary, branch: demoBranch, mode: 'demonstration', note: 'Sample Trivy + OSV-Scanner output' }),
     })
     .where(and(eq(scanJobs.id, job.id), eq(scanJobs.orgId, params.orgId)))
     .returning();
@@ -546,7 +673,6 @@ export async function triggerRealOrImportedScan(params: {
   trigger?: 'manual' | 'webhook';
   trivyJson?: unknown;
   osvJson?: unknown;
-  githubToken?: string;
 }) {
   const [repo] = await db
     .select()
@@ -558,6 +684,11 @@ export async function triggerRealOrImportedScan(params: {
     throw new Error('Repository not found in your organisation.');
   }
 
+  const targetBranch = (repo.defaultBranch || '').trim();
+  if (!targetBranch) {
+    throw new Error('A target branch is required to start a scan.');
+  }
+
   const startedAt = new Date();
   const [job] = await db
     .insert(scanJobs)
@@ -567,6 +698,8 @@ export async function triggerRealOrImportedScan(params: {
       scanner: 'combined',
       status: 'running',
       trigger: params.trigger ?? 'manual',
+      branch: targetBranch,
+      isComplete: false,
       isDemo: false,
       startedAt,
       createdByUserId: params.userId,
@@ -610,7 +743,8 @@ export async function triggerRealOrImportedScan(params: {
             and(
               eq(githubInstallations.id, repo.installationId),
               eq(githubInstallations.orgId, params.orgId),
-              eq(githubInstallations.isDemo, false)
+              eq(githubInstallations.isDemo, false),
+              eq(githubInstallations.status, 'connected')
             )
           )
           .limit(1);
@@ -620,7 +754,7 @@ export async function triggerRealOrImportedScan(params: {
         }
       }
 
-      const effectiveToken = params.githubToken?.trim() || appToken;
+      const effectiveToken = appToken;
 
       if (availability.trivyAvailable || availability.osvAvailable) {
         let cloneUrl = `https://github.com/${repo.fullName}.git`;
@@ -628,7 +762,7 @@ export async function triggerRealOrImportedScan(params: {
           cloneUrl = `https://x-access-token:${encodeURIComponent(effectiveToken)}@github.com/${repo.fullName}.git`;
         } else if (repo.visibility === 'private') {
           throw new Error(
-            'Private repository requires a one-time read-only GitHub token, configured GitHub App credentials, or uploading scanner JSON.'
+            'Private repository requires a connected read-only GitHub App installation or uploading scanner JSON.'
           );
         }
 
@@ -655,6 +789,27 @@ export async function triggerRealOrImportedScan(params: {
       }
     }
 
+    const verificationMeta =
+      scanMode === 'live' && liveStats
+        ? {
+            branch: liveStats.branchUsed.trim() || targetBranch,
+            isComplete: liveStats.complete,
+            truncated: liveStats.truncated,
+            rateLimited: liveStats.rateLimited,
+            coveredFiles: liveStats.scannedFiles,
+            presentPaths: liveStats.blobPaths,
+          }
+        : params.trivyJson || params.osvJson
+          ? {
+              // Uploaded CI JSON does not guarantee full-repo/branch coverage — never auto-close from partial uploads
+              branch: targetBranch,
+              isComplete: false,
+            }
+          : {
+              branch: targetBranch,
+              isComplete: ranScanners.length > 0,
+            };
+
     const summary = await persistNormalizedScanFindings({
       orgId: params.orgId,
       repositoryId: repo.id,
@@ -664,6 +819,7 @@ export async function triggerRealOrImportedScan(params: {
       isDemo: false,
       actorUserId: params.userId,
       actorEmail: params.userEmail,
+      verification: verificationMeta,
     });
 
     const completedAt = new Date();
@@ -673,6 +829,8 @@ export async function triggerRealOrImportedScan(params: {
       .update(scanJobs)
       .set({
         status: 'completed',
+        branch: verificationMeta.branch,
+        isComplete: verificationMeta.isComplete,
         completedAt,
         durationMs,
         summaryJson: JSON.stringify({
@@ -680,7 +838,24 @@ export async function triggerRealOrImportedScan(params: {
           ranScanners,
           notes,
           mode: scanMode,
-          ...(liveStats ? { stats: liveStats } : {}),
+          branch: verificationMeta.branch,
+          complete: verificationMeta.isComplete,
+          ...(liveStats
+            ? {
+                stats: {
+                  branchUsed: liveStats.branchUsed,
+                  filesScanned: liveStats.filesScanned,
+                  packagesChecked: liveStats.packagesChecked,
+                  advisoriesFound: liveStats.advisoriesFound,
+                  secretsFound: liveStats.secretsFound,
+                  misconfigsFound: liveStats.misconfigsFound,
+                  complete: liveStats.complete,
+                  truncated: liveStats.truncated,
+                  rateLimited: liveStats.rateLimited,
+                  incompleteReasons: liveStats.incompleteReasons,
+                },
+              }
+            : {}),
         }),
       })
       .where(and(eq(scanJobs.id, job.id), eq(scanJobs.orgId, params.orgId)))
@@ -972,6 +1147,8 @@ export async function getDashboardOverview(orgId: number, scope: 'all' | 'real' 
       };
     });
 
+  const nextFinding = topPriorityFindings[0] ?? null;
+
   return {
     organisation: org,
     slaPolicy: parseSlaPolicy(org?.settingsJson),
@@ -983,6 +1160,7 @@ export async function getDashboardOverview(orgId: number, scope: 'all' | 'real' 
     recentScans: recentScansRaw,
     riskTrends,
     topPriorityFindings,
+    nextFinding,
     recentActivity,
     unreadNotifications,
   };

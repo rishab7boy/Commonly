@@ -87,6 +87,7 @@ export function AuthPage({ onNavigate, onToast }: AuthPageProps) {
     refreshProfile,
     clearAuthError,
     authError,
+    profileLoading,
   } = useSecurityAuth();
 
   const [methodTab, setMethodTab] = useState<AuthMethodTab>('password');
@@ -342,6 +343,20 @@ export function AuthPage({ onNavigate, onToast }: AuthPageProps) {
         </div>
 
         <div className="rounded-2xl border border-neutral-200 bg-white p-6 shadow-sm sm:p-8 dark:border-neutral-800 dark:bg-[#111111]">
+          {firebaseUser && (profileLoading || !activeErrorMessage) ? (
+            <div className="flex flex-col items-center justify-center gap-3 py-10 text-center">
+              <Loader2 className="h-6 w-6 animate-spin text-[#2563EB]" aria-hidden="true" />
+              <div>
+                <h2 className="text-base font-bold text-neutral-950 dark:text-white">
+                  Signing you in to Commonly
+                </h2>
+                <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+                  Loading your profile and redirecting...
+                </p>
+              </div>
+            </div>
+          ) : (
+            <>
           {/* Header */}
           <div className="space-y-4">
             <div className="flex items-center gap-2.5">
@@ -809,6 +824,8 @@ export function AuthPage({ onNavigate, onToast }: AuthPageProps) {
               Tokens are verified server-side and never written to localStorage. Account data is stored in PostgreSQL.
             </p>
           </div>
+            </>
+          )}
         </div>
       </div>
     </div>

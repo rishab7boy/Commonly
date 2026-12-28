@@ -1,9 +1,10 @@
-import { relations } from 'drizzle-orm';
+import { relations, sql } from 'drizzle-orm';
 import {
   boolean,
   index,
   integer,
   pgTable,
+  primaryKey,
   serial,
   text,
   timestamp,
@@ -84,7 +85,10 @@ export const githubInstallations = pgTable(
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at').defaultNow().notNull(),
   },
-  (t) => [index('idx_gh_inst_org').on(t.orgId)]
+  (t) => [
+    index('idx_gh_inst_org').on(t.orgId),
+    uniqueIndex('uq_gh_inst_real_id').on(t.installationId).where(sql`${t.isDemo} = false`),
+  ]
 );
 
 export const repositories = pgTable(
@@ -129,6 +133,8 @@ export const scanJobs = pgTable(
     scanner: text('scanner').notNull().default('combined'), // 'trivy' | 'osv-scanner' | 'combined'
     status: text('status').notNull().default('queued'), // 'queued' | 'running' | 'completed' | 'failed'
     trigger: text('trigger').notNull().default('manual'), // 'manual' | 'webhook' | 'demo'
+    branch: text('branch'),
+    isComplete: boolean('is_complete').notNull().default(false),
     isDemo: boolean('is_demo').notNull().default(false),
     startedAt: timestamp('started_at'),
     completedAt: timestamp('completed_at'),
@@ -211,7 +217,12 @@ export const securityFindings = pgTable(
     escalatedAt: timestamp('escalated_at'),
     escalatedToEmail: text('escalated_to_email').notNull().default(''),
     dueDate: text('due_date'),
+    branch: text('branch'),
     isDemo: boolean('is_demo').notNull().default(false),
+    rotationConfirmedAt: timestamp('rotation_confirmed_at'),
+    rotationConfirmedByUserId: integer('rotation_confirmed_by_user_id').references(() => users.id, {
+      onDelete: 'set null',
+    }),
     firstDetectedAt: timestamp('first_detected_at').defaultNow().notNull(),
     lastDetectedAt: timestamp('last_detected_at').defaultNow().notNull(),
     fixedAt: timestamp('fixed_at'),
@@ -551,6 +562,40 @@ export const recurringTasks = pgTable(
     updatedAt: timestamp('updated_at').defaultNow().notNull(),
   },
   (t) => [index('idx_recurring_org').on(t.orgId)]
+);
+
+export const usageCounters = pgTable(
+  'usage_counters',
+  {
+    bucketKey: text('bucket_key').notNull(),
+    windowDate: text('window_date').notNull(), // UTC YYYY-MM-DD
+    count: integer('count').notNull().default(0),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.bucketKey, t.windowDate] })]
+);
+
+export const webhookDeliveries = pgTable('webhook_deliveries', {
+  deliveryId: text('delivery_id').primaryKey(),
+  event: text('event').notNull(),
+  receivedAt: timestamp('received_at').defaultNow().notNull(),
+});
+
+export const githubOauthStates = pgTable(
+  'github_oauth_states',
+  {
+    nonce: text('nonce').primaryKey(),
+    userId: integer('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    orgId: integer('org_id')
+      .notNull()
+      .references(() => organisations.id, { onDelete: 'cascade' }),
+    expiresAt: timestamp('expires_at').notNull(),
+    usedAt: timestamp('used_at'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (t) => [index('idx_gh_oauth_state_org').on(t.orgId)]
 );
 
 export const usersRelations = relations(users, ({ many }) => ({

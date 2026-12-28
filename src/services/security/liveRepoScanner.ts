@@ -62,6 +62,14 @@ export interface LiveScanResult {
     advisoriesFound: number;
     secretsFound: number;
     misconfigsFound: number;
+    complete: boolean;
+    truncated: boolean;
+    rateLimited: boolean;
+    osvComplete: boolean;
+    scannedFiles: string[];
+    scannedManifests: string[];
+    blobPaths: string[];
+    incompleteReasons: string[];
   };
 }
 
@@ -775,11 +783,16 @@ export async function runLiveGitHubAndOsvScan(params: {
     throw new Error(`Could not list repository files on branch "${branchUsed}" (HTTP ${treeRes.status}).`);
   }
 
-  const treeJson = (await treeRes.json()) as { tree?: TreeEntry[] };
+  const treeJson = (await treeRes.json()) as { tree?: TreeEntry[]; truncated?: boolean };
+  const incompleteReasons: string[] = [];
+  const treeTruncated = Boolean(treeJson.truncated);
+  if (treeTruncated) {
+    incompleteReasons.push('GitHub returned a truncated file tree for this repository.');
+  }
   const blobs = (treeJson.tree ?? []).filter((e) => e.type === 'blob' && !e.path.includes('node_modules/'));
 
   // 3. Find dependency manifests
-  const lockPaths = blobs
+  const allLockPaths = blobs
     .map((b) => b.path)
     .filter((p) => {
       const base = p.split('/').pop() || '';
@@ -789,8 +802,11 @@ export async function runLiveGitHubAndOsvScan(params: {
         base === 'requirements.txt' ||
         base === 'go.mod'
       );
-    })
-    .slice(0, 8);
+    });
+  if (allLockPaths.length > 8) {
+    incompleteReasons.push(`Only 8 of ${allLockPaths.length} dependency manifests were inspected.`);
+  }
+  const lockPaths = allLockPaths.slice(0, 8);
 
   // Prefer package-lock.json over package.json when in same dir
   const lockDirs = new Set(
@@ -807,14 +823,24 @@ export async function runLiveGitHubAndOsvScan(params: {
   });
 
   const packages: ParsedPackage[] = [];
+  const scannedManifests: string[] = [];
+  let manifestSkipped = false;
   for (const mf of selectedManifests) {
     const content = await fetchRepoFile(fullName, branchUsed, mf, params.githubToken);
-    if (!content) continue;
+    if (!content) {
+      manifestSkipped = true;
+      incompleteReasons.push(`Could not fetch manifest ${mf}.`);
+      continue;
+    }
+    scannedManifests.push(mf);
     if (mf.endsWith('package-lock.json')) packages.push(...parsePackageLock(content, mf));
     else if (mf.endsWith('package.json')) packages.push(...parsePackageJson(content, mf));
     else if (mf.endsWith('requirements.txt')) packages.push(...parseRequirementsTxt(content, mf));
     else if (mf.endsWith('go.mod')) packages.push(...parseGoMod(content, mf));
-    if (packages.length >= MAX_PACKAGES_PER_SCAN) break;
+    if (packages.length >= MAX_PACKAGES_PER_SCAN) {
+      incompleteReasons.push(`Dependency scan capped at ${MAX_PACKAGES_PER_SCAN} packages.`);
+      break;
+    }
   }
 
   const findings: NormalizedFindingInput[] = [];
@@ -823,23 +849,37 @@ export async function runLiveGitHubAndOsvScan(params: {
 
   // 4. Query live OSV.dev Batch API for real CVEs
   let advisoriesFound = 0;
+  let osvComplete = false;
   if (packages.length === 0) {
-    ranScanners.push('osv-dev-live');
+    osvComplete = !manifestSkipped && !treeTruncated && allLockPaths.length <= 8;
+    if (osvComplete) {
+      ranScanners.push('osv-scanner');
+    }
     notes.push('No supported dependency manifests (package-lock.json, package.json, requirements.txt, go.mod) found to query on OSV.dev.');
   } else {
     try {
       const osvRes = await queryOsvPackages(packages, params.repoCtx);
       findings.push(...osvRes.findings);
       advisoriesFound = osvRes.advisoriesCount;
-      ranScanners.push('osv-dev-live');
+      osvComplete =
+        !manifestSkipped &&
+        !treeTruncated &&
+        allLockPaths.length <= 8 &&
+        packages.length < MAX_PACKAGES_PER_SCAN;
+      if (osvComplete) {
+        ranScanners.push('osv-scanner');
+      }
       notes.push(`Checked ${packages.length} dependency version(s) against live OSV.dev API.`);
     } catch (err) {
-      notes.push(`OSV.dev lookup warning: ${err instanceof Error ? err.message : 'unavailable'}`);
+      osvComplete = false;
+      const errMsg = err instanceof Error ? err.message : 'unavailable';
+      incompleteReasons.push(`OSV.dev lookup failed: ${errMsg}`);
+      notes.push(`OSV.dev lookup warning: ${errMsg}`);
     }
   }
 
   // 5. Inspect high-value files for leaked secrets & misconfigurations
-  const filesToInspect = blobs
+  const candidateFiles = blobs
     .filter((b) => (b.size ?? 0) <= MAX_FILE_BYTES)
     .map((b) => b.path)
     .filter((p) => {
@@ -856,12 +896,17 @@ export async function runLiveGitHubAndOsvScan(params: {
         return true;
       }
       return false;
-    })
-    .slice(0, MAX_FILES_TO_INSPECT);
+    });
+  if (candidateFiles.length > MAX_FILES_TO_INSPECT) {
+    incompleteReasons.push(`Only ${MAX_FILES_TO_INSPECT} of ${candidateFiles.length} config/source files were inspected.`);
+  }
+  const filesToInspect = candidateFiles.slice(0, MAX_FILES_TO_INSPECT);
 
   let filesScanned = 0;
+  let filesSkipped = false;
   let secretsFound = 0;
   let misconfigsFound = 0;
+  const scannedFiles: string[] = [];
 
   const batchSize = 5;
   for (let i = 0; i < filesToInspect.length; i += batchSize) {
@@ -870,8 +915,13 @@ export async function runLiveGitHubAndOsvScan(params: {
       batch.map(async (fp) => ({ fp, content: await fetchRepoFile(fullName, branchUsed, fp, params.githubToken) }))
     );
     for (const item of fetched) {
-      if (item.content === null) continue;
+      if (item.content === null) {
+        filesSkipped = true;
+        incompleteReasons.push(`Could not fetch file ${item.fp}.`);
+        continue;
+      }
       filesScanned += 1;
+      scannedFiles.push(item.fp);
       const found = scanFileForSecretsAndMisconfigs(item.fp, item.content, params.repoCtx);
       for (const f of found) {
         if (f.findingType === 'secret') secretsFound += 1;
@@ -881,8 +931,17 @@ export async function runLiveGitHubAndOsvScan(params: {
     }
   }
 
-  ranScanners.push('commonly-live-secrets-config');
+  const fileScanComplete =
+    !treeTruncated && !filesSkipped && candidateFiles.length <= MAX_FILES_TO_INSPECT;
+  if (fileScanComplete) {
+    ranScanners.push('trivy');
+  }
   notes.push(`Inspected ${filesScanned} config/source file(s) on branch "${branchUsed}" for secrets and misconfigurations.`);
+
+  const complete = osvComplete && fileScanComplete && incompleteReasons.length === 0;
+  if (!complete) {
+    notes.push(`Partial scan — existing open findings will not be auto-closed (${incompleteReasons.join(' ')})`);
+  }
 
   return {
     findings,
@@ -895,6 +954,14 @@ export async function runLiveGitHubAndOsvScan(params: {
       advisoriesFound,
       secretsFound,
       misconfigsFound,
+      complete,
+      truncated: treeTruncated,
+      rateLimited: false,
+      osvComplete,
+      scannedFiles: [...new Set([...scannedFiles, ...scannedManifests])],
+      scannedManifests,
+      blobPaths: blobs.map((b) => b.path),
+      incompleteReasons,
     },
   };
 }
@@ -953,7 +1020,7 @@ export async function listGitHubUserRepositories(params: {
       signal: AbortSignal.timeout(8000),
     });
     if (userRes.status === 401) {
-      throw new Error('GitHub session token expired or was rejected. Click "Load Private Repos" to reconnect.');
+      throw new Error('GitHub session token expired or was rejected. Reconnect your GitHub account to continue.');
     }
     if (userRes.status === 403) {
       throw new Error('GitHub API rate limit reached. Please try again in a moment.');
@@ -998,7 +1065,7 @@ export async function listGitHubUserRepositories(params: {
       signal: AbortSignal.timeout(8000),
     });
     if (userRes.status === 403) {
-      throw new Error('GitHub API rate limit reached for unauthenticated requests. Click "Load Private Repos" to authenticate directly.');
+      throw new Error('GitHub API rate limit reached for unauthenticated requests. Connect your read-only GitHub identity or try again shortly.');
     }
     if (!userRes.ok) {
       throw new Error(`Could not resolve GitHub account (HTTP ${userRes.status}).`);
@@ -1014,7 +1081,7 @@ export async function listGitHubUserRepositories(params: {
       { headers, signal: AbortSignal.timeout(10000) }
     );
     if (reposRes.status === 403) {
-      throw new Error('GitHub API rate limit reached. Click "Load Private Repos" to authenticate directly.');
+      throw new Error('GitHub API rate limit reached. Connect your read-only GitHub identity or try again shortly.');
     }
     if (!reposRes.ok) {
       throw new Error(`Could not list public repositories for ${login} (HTTP ${reposRes.status}).`);

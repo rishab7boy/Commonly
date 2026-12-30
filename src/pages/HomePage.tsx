@@ -399,10 +399,10 @@ export function HomePage({
               COMMONLY · FREE FOR STARTUP TEAMS
             </p>
             <h1 className="cinematic-hero-step cinematic-hero-step-2 text-4xl font-bold tracking-tight text-neutral-950 sm:text-5xl md:text-[3.4rem] md:leading-[1.08] [text-wrap:balance] dark:text-white">
-              Every security finding gets one owner, and proof it was fixed.
+              Know your risks. Assign one owner. Prove every fix.
             </h1>
             <p className="cinematic-hero-step cinematic-hero-step-3 text-base leading-relaxed text-neutral-600 sm:text-lg dark:text-neutral-300">
-              Connect a repository, see what matters first, assign one named owner, and keep the evidence when a clean rescan verifies the fix. Everything is free to use—with zero paywalls or hidden tiers.
+              Connect a repository to see every security risk clearly, focus on what matters first, assign one named owner, and keep the proof when a clean rescan verifies the fix. Everything is free to use—with zero paywalls or hidden tiers.
             </p>
 
             <div className="cinematic-hero-step cinematic-hero-step-4 flex flex-wrap items-center gap-3 pt-2">

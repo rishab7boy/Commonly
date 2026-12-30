@@ -4,7 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
-import { createGitHubWebhookRouter, createSecurityApiRouter } from './src/routes/securityRoutes.ts';
+import { createGitHubWebhookRouter, createInternalWorkerRouter, createSecurityApiRouter } from './src/routes/securityRoutes.ts';
 import { defaultFairUseLimiter } from './src/middleware/rateLimit.ts';
 import {
   generateLetterDocxBuffer,
@@ -877,6 +877,8 @@ async function createServer() {
   app.use('/api/integrations/github', createGitHubWebhookRouter());
   // Mount Commonly API router
   app.use('/api/security', createSecurityApiRouter());
+  // Mount internal scan queue worker (authenticated by SCAN_WORKER_SECRET)
+  app.use('/api/internal', createInternalWorkerRouter());
 
   app.use(express.json({ limit: '64kb' }));
 

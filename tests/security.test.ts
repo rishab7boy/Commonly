@@ -26,6 +26,8 @@ import {
   suggestOwnerFromSignals,
   type WorkspaceMemberCandidate,
 } from '../src/services/security/ownerSuggestion.ts';
+import { verifyWorkerSecretHeader } from '../src/services/security/scanQueue.ts';
+import { resolveDrizzleDbCredentials } from '../src/db/drizzleUrl.ts';
 import { buildTicketDraft, suggestPlaybookForFinding } from '../src/services/security/playbooks.ts';
 import { matchQuestionToLibrary } from '../src/services/security/questionnaireMatcher.ts';
 import { listGitHubUserRepositories, runLiveGitHubAndOsvScan } from '../src/services/security/liveRepoScanner.ts';
@@ -719,5 +721,60 @@ test('ownerSuggestion matches CODEOWNERS last-rule-wins, falls back to git histo
   });
   assert.equal(noMatch.source, 'none');
   assert.equal(noMatch.suggestedMember, null);
+});
+
+test('verifyWorkerSecretHeader enforces constant-time secret match and rejects short/missing secrets', () => {
+  const secret = 'w0rk3r-s3cr3t-value-123456';
+  assert.equal(verifyWorkerSecretHeader(secret, secret), true);
+  assert.equal(verifyWorkerSecretHeader(`Bearer ${secret}`, secret), true);
+  assert.equal(verifyWorkerSecretHeader('wrong-secret-value-123456', secret), false);
+  assert.equal(verifyWorkerSecretHeader(undefined, secret), false);
+  assert.equal(verifyWorkerSecretHeader('short', 'short'), false);
+  assert.equal(verifyWorkerSecretHeader(secret, ''), false);
+});
+
+test('resolveDrizzleDbCredentials supports DATABASE_URL and SQL_HOST/SQL_SSL fallback', () => {
+  assert.deepEqual(
+    resolveDrizzleDbCredentials({ DATABASE_URL: 'postgres://u:p@db.example.com:5432/commonly?sslmode=require' }),
+    { url: 'postgres://u:p@db.example.com:5432/commonly?sslmode=require' }
+  );
+
+  assert.deepEqual(
+    resolveDrizzleDbCredentials({
+      SQL_HOST: '/cloudsql/proj:region:inst',
+      SQL_DB_NAME: 'commonly',
+      SQL_ADMIN_USER: 'admin',
+      SQL_ADMIN_PASSWORD: 'pw',
+      SQL_SSL: 'true',
+    }),
+    {
+      host: '/cloudsql/proj:region:inst',
+      user: 'admin',
+      password: 'pw',
+      database: 'commonly',
+      ssl: false,
+    }
+  );
+
+  assert.deepEqual(
+    resolveDrizzleDbCredentials({
+      SQL_HOST: 'db.example.com',
+      SQL_PORT: '6543',
+      SQL_DB_NAME: 'commonly',
+      SQL_USER: 'app',
+      SQL_PASSWORD: 'pw',
+      SQL_SSL: 'true',
+    }),
+    {
+      host: 'db.example.com',
+      port: 6543,
+      user: 'app',
+      password: 'pw',
+      database: 'commonly',
+      ssl: { rejectUnauthorized: true },
+    }
+  );
+
+  assert.throws(() => resolveDrizzleDbCredentials({}), /DATABASE_URL or SQL_HOST/);
 });
 

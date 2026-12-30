@@ -74,6 +74,11 @@ import {
   setupDemoWorkspace,
   triggerRealOrImportedScan,
 } from '../services/security/securityStore.ts';
+import {
+  enqueueWebhookPushScan,
+  processQueuedScanBatch,
+  verifyWorkerSecretHeader,
+} from '../services/security/scanQueue.ts';
 import { redactSecrets, sanitizePlainText } from '../services/security/secretRedactor.ts';
 
 function parseIntId(raw: unknown): number | null {
@@ -343,6 +348,9 @@ export function createGitHubWebhookRouter(): Router {
         const repoObj = payload.repository as { full_name?: string; default_branch?: string } | undefined;
         const repoFullName = repoObj?.full_name ? sanitizePlainText(repoObj.full_name, 200) : null;
 
+        let queuedCount = 0;
+        let deduplicatedCount = 0;
+
         if (installationId) {
           const matchedInstallations = await db
             .select()
@@ -428,8 +436,9 @@ export function createGitHubWebhookRouter(): Router {
                   });
               }
             } else if (event === 'push' && repoFullName) {
-              // Rescan ONLY on default-branch pushes, with fair-use cooldown.
-              // A webhook NEVER closes a finding directly — it only triggers a scan through verification rules.
+              // Enqueue rescan ONLY on default-branch pushes, with fair-use cooldown.
+              // Returns 202 well under GitHub's 10s limit; never runs scan inside/after the webhook response.
+              // A webhook NEVER closes a finding directly — the worker runs full verification rules.
               const [repo] = await db
                 .select()
                 .from(repositories)
@@ -453,13 +462,17 @@ export function createGitHubWebhookRouter(): Router {
                     isDemo: false,
                   });
                   if (quota.allowed) {
-                    await triggerRealOrImportedScan({
+                    const enqueued = await enqueueWebhookPushScan({
                       orgId: inst.orgId,
                       repositoryId: repo.id,
-                      userId: 0,
-                      userEmail: 'github-webhook',
-                      trigger: 'webhook',
+                      branch: defaultBranch,
+                      deliveryId,
                     });
+                    if (enqueued.deduplicated) {
+                      deduplicatedCount += 1;
+                    } else {
+                      queuedCount += 1;
+                    }
                   }
                 }
               }
@@ -471,23 +484,68 @@ export function createGitHubWebhookRouter(): Router {
               action: `webhook.${event || 'event'}${action ? `.${action}` : ''}`,
               resourceType: 'github_installation',
               resourceId: inst.id,
-              details: { repoFullName, deliveryId, verified: true },
+              details: { repoFullName, deliveryId, verified: true, queuedCount, deduplicatedCount },
             });
           }
         }
 
-        // Mark delivery processed ONLY AFTER all work is safely recorded
+        // Mark delivery processed ONLY AFTER enqueue + audit log are safely recorded
         await db
           .insert(webhookDeliveries)
           .values({ deliveryId, event })
           .onConflictDoNothing({ target: webhookDeliveries.deliveryId });
 
-        res.json({ received: true, event, deliveryId });
+        res.status(queuedCount > 0 ? 202 : 200).json({
+          received: true,
+          event,
+          deliveryId,
+          ...(event === 'push' ? { queued: queuedCount, deduplicated: deduplicatedCount } : {}),
+        });
       } catch {
         res.status(500).json({ error: 'Webhook processing failed; GitHub may retry delivery.' });
       }
     }
   );
+
+  return router;
+}
+
+/**
+ * Internal worker endpoint invoked by Google Cloud Scheduler or Cloud Tasks.
+ * Runs queued scans inside a dedicated HTTP request so Cloud Run allocates full CPU
+ * and never throttles work after a webhook response.
+ */
+export function createInternalWorkerRouter(): Router {
+  const router = Router();
+  router.use(express.json({ limit: '16kb' }));
+
+  router.post('/scans/process-queue', async (req, res) => {
+    const expected = (process.env.SCAN_WORKER_SECRET ?? '').trim();
+    if (!expected || expected.length < 16) {
+      res.status(503).json({
+        error: 'SCAN_WORKER_SECRET is not configured (must be at least 16 characters).',
+      });
+      return;
+    }
+
+    const header = req.header('x-worker-secret') || req.header('authorization');
+    if (!verifyWorkerSecretHeader(header)) {
+      res.status(401).json({ error: 'Invalid or missing worker secret.' });
+      return;
+    }
+
+    const rawMax = Number.parseInt(String(req.body?.maxJobs ?? '3'), 10);
+    const maxJobs = Number.isFinite(rawMax) ? Math.min(10, Math.max(1, rawMax)) : 3;
+    const rawTarget = Number.parseInt(String(req.body?.scanJobId ?? ''), 10);
+    const targetJobId = Number.isFinite(rawTarget) && rawTarget > 0 ? rawTarget : undefined;
+
+    try {
+      const result = await processQueuedScanBatch({ maxJobs, targetJobId });
+      res.json({ ok: true, ...result });
+    } catch {
+      res.status(500).json({ error: 'Scan queue worker encountered an error.' });
+    }
+  });
 
   return router;
 }

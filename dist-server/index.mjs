@@ -15,7 +15,7 @@ import { GoogleGenAI as GoogleGenAI3 } from "@google/genai";
 // src/routes/securityRoutes.ts
 import express, { Router } from "express";
 import { randomBytes as randomBytes2 } from "node:crypto";
-import { and as and6, desc as desc4, eq as eq6, gt, isNull, sql as sql4 } from "drizzle-orm";
+import { and as and7, desc as desc4, eq as eq7, gt, isNull, sql as sql5 } from "drizzle-orm";
 
 // src/db/index.ts
 import { drizzle } from "drizzle-orm/node-postgres";
@@ -4023,18 +4023,34 @@ async function triggerRealOrImportedScan(params) {
     throw new Error("A target branch is required to start a scan.");
   }
   const startedAt = /* @__PURE__ */ new Date();
-  const [job] = await db.insert(scanJobs).values({
-    orgId: params.orgId,
-    repositoryId: repo.id,
-    scanner: "combined",
-    status: "running",
-    trigger: params.trigger ?? "manual",
-    branch: targetBranch,
-    isComplete: false,
-    isDemo: false,
-    startedAt,
-    createdByUserId: params.userId
-  }).returning();
+  let job;
+  if (params.existingJobId) {
+    const [updated] = await db.update(scanJobs).set({
+      status: "running",
+      branch: targetBranch,
+      isComplete: false,
+      startedAt,
+      errorMessage: null
+    }).where(and2(eq2(scanJobs.id, params.existingJobId), eq2(scanJobs.orgId, params.orgId))).returning();
+    if (!updated) {
+      throw new Error("Queued scan job not found.");
+    }
+    job = updated;
+  } else {
+    const [inserted] = await db.insert(scanJobs).values({
+      orgId: params.orgId,
+      repositoryId: repo.id,
+      scanner: "combined",
+      status: "running",
+      trigger: params.trigger ?? "manual",
+      branch: targetBranch,
+      isComplete: false,
+      isDemo: false,
+      startedAt,
+      createdByUserId: params.userId ?? null
+    }).returning();
+    job = inserted;
+  }
   const repoCtx = {
     repoFullName: repo.fullName,
     environment: repo.environment || "production",
@@ -7557,6 +7573,128 @@ async function fetchOwnerSuggestionFromGitHub(params) {
   });
 }
 
+// src/services/security/scanQueue.ts
+import { timingSafeEqual as timingSafeEqual2 } from "node:crypto";
+import { and as and6, eq as eq6, inArray as inArray2, lt, sql as sql4 } from "drizzle-orm";
+function verifyWorkerSecretHeader(providedHeader, expectedOverride) {
+  const expected = (expectedOverride ?? process.env.SCAN_WORKER_SECRET ?? "").trim();
+  if (!expected || expected.length < 16 || !providedHeader) {
+    return false;
+  }
+  const cleaned = providedHeader.startsWith("Bearer ") ? providedHeader.slice("Bearer ".length).trim() : providedHeader.trim();
+  if (!cleaned) return false;
+  const a = Buffer.from(expected, "utf8");
+  const b = Buffer.from(cleaned, "utf8");
+  if (a.length !== b.length) return false;
+  return timingSafeEqual2(a, b);
+}
+async function enqueueWebhookPushScan(params) {
+  const cleanBranch = params.branch.trim() || "main";
+  const [existing] = await db.select({ id: scanJobs.id }).from(scanJobs).where(
+    and6(
+      eq6(scanJobs.orgId, params.orgId),
+      eq6(scanJobs.repositoryId, params.repositoryId),
+      eq6(scanJobs.branch, cleanBranch),
+      eq6(scanJobs.trigger, "webhook"),
+      eq6(scanJobs.isDemo, false),
+      inArray2(scanJobs.status, ["queued", "running"])
+    )
+  ).limit(1);
+  if (existing) {
+    return { jobId: existing.id, deduplicated: true };
+  }
+  const [inserted] = await db.insert(scanJobs).values({
+    orgId: params.orgId,
+    repositoryId: params.repositoryId,
+    scanner: "combined",
+    status: "queued",
+    trigger: "webhook",
+    branch: cleanBranch,
+    isComplete: false,
+    isDemo: false,
+    createdByUserId: null,
+    summaryJson: JSON.stringify({
+      queuedByDeliveryId: params.deliveryId,
+      queuedAt: (/* @__PURE__ */ new Date()).toISOString()
+    })
+  }).returning({ id: scanJobs.id });
+  return { jobId: inserted.id, deduplicated: false };
+}
+async function reclaimStaleRunningWebhookJobs(maxAgeMinutes = 15) {
+  const cutoff = new Date(Date.now() - maxAgeMinutes * 6e4);
+  const rows = await db.update(scanJobs).set({
+    status: "failed",
+    completedAt: /* @__PURE__ */ new Date(),
+    errorMessage: `Scan exceeded ${maxAgeMinutes}m worker deadline and was marked failed. No findings were closed.`
+  }).where(
+    and6(
+      eq6(scanJobs.status, "running"),
+      eq6(scanJobs.trigger, "webhook"),
+      eq6(scanJobs.isDemo, false),
+      lt(scanJobs.startedAt, cutoff)
+    )
+  ).returning({ id: scanJobs.id });
+  return rows.length;
+}
+async function claimNextQueuedScanJob(targetJobId) {
+  const whereClause = targetJobId && Number.isInteger(targetJobId) && targetJobId > 0 ? sql4`id = ${targetJobId} AND status = 'queued' AND is_demo = false` : sql4`status = 'queued' AND is_demo = false`;
+  const result = await db.execute(sql4`
+    UPDATE scan_jobs
+    SET status = 'running',
+        started_at = NOW(),
+        error_message = NULL
+    WHERE id = (
+      SELECT id
+      FROM scan_jobs
+      WHERE ${whereClause}
+      ORDER BY created_at ASC
+      LIMIT 1
+      FOR UPDATE SKIP LOCKED
+    )
+    RETURNING id, org_id, repository_id, branch, trigger, created_by_user_id
+  `);
+  const row = result.rows?.[0] ?? null;
+  return row;
+}
+async function processQueuedScanBatch(options) {
+  const maxJobs = Math.min(10, Math.max(1, Math.floor(options?.maxJobs ?? 3)));
+  const reclaimed = await reclaimStaleRunningWebhookJobs(15);
+  let claimed = 0;
+  let completed = 0;
+  let failed = 0;
+  const jobIds = [];
+  for (let i = 0; i < (options?.targetJobId ? 1 : maxJobs); i++) {
+    const job = await claimNextQueuedScanJob(options?.targetJobId);
+    if (!job) break;
+    claimed += 1;
+    jobIds.push(job.id);
+    try {
+      const outcome = await triggerRealOrImportedScan({
+        orgId: job.org_id,
+        repositoryId: job.repository_id,
+        userId: job.created_by_user_id ?? null,
+        userEmail: job.trigger === "webhook" ? "github-webhook-worker" : "scan-worker",
+        trigger: job.trigger === "webhook" ? "webhook" : "manual",
+        existingJobId: job.id
+      });
+      if (outcome.status === "failed") {
+        failed += 1;
+      } else {
+        completed += 1;
+      }
+    } catch (err) {
+      failed += 1;
+      const msg = err instanceof Error ? err.message.slice(0, 400) : "Worker failed to run scan.";
+      await db.update(scanJobs).set({
+        status: "failed",
+        completedAt: /* @__PURE__ */ new Date(),
+        errorMessage: msg
+      }).where(and6(eq6(scanJobs.id, job.id), eq6(scanJobs.orgId, job.org_id)));
+    }
+  }
+  return { reclaimed, claimed, completed, failed, jobIds };
+}
+
 // src/routes/securityRoutes.ts
 function parseIntId2(raw) {
   if (typeof raw === "number" && Number.isInteger(raw) && raw > 0) return raw;
@@ -7592,10 +7730,10 @@ function createGitHubWebhookRouter() {
     }
     try {
       const [consumed] = await db.update(githubOauthStates).set({ usedAt: /* @__PURE__ */ new Date() }).where(
-        and6(
-          eq6(githubOauthStates.nonce, parsedState.nonce),
-          eq6(githubOauthStates.userId, parsedState.userId),
-          eq6(githubOauthStates.orgId, parsedState.orgId),
+        and7(
+          eq7(githubOauthStates.nonce, parsedState.nonce),
+          eq7(githubOauthStates.userId, parsedState.userId),
+          eq7(githubOauthStates.orgId, parsedState.orgId),
           isNull(githubOauthStates.usedAt),
           gt(githubOauthStates.expiresAt, /* @__PURE__ */ new Date())
         )
@@ -7605,10 +7743,10 @@ function createGitHubWebhookRouter() {
         return;
       }
       const [membership] = await db.select({ role: organisationMemberships.role, status: organisationMemberships.status }).from(organisationMemberships).where(
-        and6(
-          eq6(organisationMemberships.orgId, parsedState.orgId),
-          eq6(organisationMemberships.userId, parsedState.userId),
-          eq6(organisationMemberships.status, "active")
+        and7(
+          eq7(organisationMemberships.orgId, parsedState.orgId),
+          eq7(organisationMemberships.userId, parsedState.userId),
+          eq7(organisationMemberships.status, "active")
         )
       ).limit(1);
       const callerRole = normalizeWorkspaceRole(membership?.role);
@@ -7624,9 +7762,9 @@ function createGitHubWebhookRouter() {
         return;
       }
       const [existingOwner] = await db.select({ id: githubInstallations.id, orgId: githubInstallations.orgId }).from(githubInstallations).where(
-        and6(
-          eq6(githubInstallations.installationId, targetInstallId),
-          eq6(githubInstallations.isDemo, false)
+        and7(
+          eq7(githubInstallations.installationId, targetInstallId),
+          eq7(githubInstallations.isDemo, false)
         )
       ).limit(1);
       const claim = evaluateInstallationClaim({
@@ -7655,7 +7793,7 @@ function createGitHubWebhookRouter() {
         connectedByUserId: parsedState.userId
       }).onConflictDoUpdate({
         target: githubInstallations.installationId,
-        targetWhere: sql4`${githubInstallations.isDemo} = false`,
+        targetWhere: sql5`${githubInstallations.isDemo} = false`,
         set: {
           accountLogin: instMeta.accountLogin,
           accountType: instMeta.accountType,
@@ -7663,7 +7801,7 @@ function createGitHubWebhookRouter() {
           status: "connected",
           updatedAt: /* @__PURE__ */ new Date()
         },
-        setWhere: eq6(githubInstallations.orgId, parsedState.orgId)
+        setWhere: eq7(githubInstallations.orgId, parsedState.orgId)
       }).returning();
       if (!savedInst || savedInst.orgId !== parsedState.orgId) {
         redirectWith("already_claimed");
@@ -7732,7 +7870,7 @@ function createGitHubWebhookRouter() {
         return;
       }
       const event = sanitizePlainText(req.header("x-github-event"), 60);
-      const [existingDelivery] = await db.select({ deliveryId: webhookDeliveries.deliveryId }).from(webhookDeliveries).where(eq6(webhookDeliveries.deliveryId, deliveryId)).limit(1);
+      const [existingDelivery] = await db.select({ deliveryId: webhookDeliveries.deliveryId }).from(webhookDeliveries).where(eq7(webhookDeliveries.deliveryId, deliveryId)).limit(1);
       if (existingDelivery) {
         res.json({ received: true, duplicate: true, event });
         return;
@@ -7755,33 +7893,35 @@ function createGitHubWebhookRouter() {
         const installationId = installationObj?.id ? String(installationObj.id) : null;
         const repoObj = payload.repository;
         const repoFullName = repoObj?.full_name ? sanitizePlainText(repoObj.full_name, 200) : null;
+        let queuedCount = 0;
+        let deduplicatedCount = 0;
         if (installationId) {
           const matchedInstallations = await db.select().from(githubInstallations).where(
-            and6(
-              eq6(githubInstallations.installationId, installationId),
-              eq6(githubInstallations.isDemo, false)
+            and7(
+              eq7(githubInstallations.installationId, installationId),
+              eq7(githubInstallations.isDemo, false)
             )
           );
           for (const inst of matchedInstallations) {
-            await db.update(githubInstallations).set({ webhookVerifiedAt: /* @__PURE__ */ new Date(), updatedAt: /* @__PURE__ */ new Date() }).where(eq6(githubInstallations.id, inst.id));
+            await db.update(githubInstallations).set({ webhookVerifiedAt: /* @__PURE__ */ new Date(), updatedAt: /* @__PURE__ */ new Date() }).where(eq7(githubInstallations.id, inst.id));
             if (event === "installation" && (action === "deleted" || action === "suspend")) {
               const nextStatus = action === "deleted" ? "disconnected" : "suspended";
-              await db.update(githubInstallations).set({ status: nextStatus, updatedAt: /* @__PURE__ */ new Date() }).where(and6(eq6(githubInstallations.id, inst.id), eq6(githubInstallations.orgId, inst.orgId)));
+              await db.update(githubInstallations).set({ status: nextStatus, updatedAt: /* @__PURE__ */ new Date() }).where(and7(eq7(githubInstallations.id, inst.id), eq7(githubInstallations.orgId, inst.orgId)));
               if (action === "deleted") {
-                await db.update(repositories).set({ status: "disconnected", updatedAt: /* @__PURE__ */ new Date() }).where(and6(eq6(repositories.installationId, inst.id), eq6(repositories.orgId, inst.orgId)));
+                await db.update(repositories).set({ status: "disconnected", updatedAt: /* @__PURE__ */ new Date() }).where(and7(eq7(repositories.installationId, inst.id), eq7(repositories.orgId, inst.orgId)));
               }
             } else if (event === "installation" && action === "unsuspend") {
-              await db.update(githubInstallations).set({ status: "connected", updatedAt: /* @__PURE__ */ new Date() }).where(and6(eq6(githubInstallations.id, inst.id), eq6(githubInstallations.orgId, inst.orgId)));
+              await db.update(githubInstallations).set({ status: "connected", updatedAt: /* @__PURE__ */ new Date() }).where(and7(eq7(githubInstallations.id, inst.id), eq7(githubInstallations.orgId, inst.orgId)));
             } else if (event === "installation_repositories") {
               const removed = Array.isArray(payload.repositories_removed) ? payload.repositories_removed : [];
               for (const r of removed) {
                 const fn = sanitizePlainText(r.full_name, 200);
                 if (!fn) continue;
                 await db.update(repositories).set({ status: "disconnected", updatedAt: /* @__PURE__ */ new Date() }).where(
-                  and6(
-                    eq6(repositories.orgId, inst.orgId),
-                    eq6(repositories.installationId, inst.id),
-                    eq6(repositories.fullName, fn)
+                  and7(
+                    eq7(repositories.orgId, inst.orgId),
+                    eq7(repositories.installationId, inst.id),
+                    eq7(repositories.fullName, fn)
                   )
                 );
               }
@@ -7814,10 +7954,10 @@ function createGitHubWebhookRouter() {
               }
             } else if (event === "push" && repoFullName) {
               const [repo] = await db.select().from(repositories).where(
-                and6(
-                  eq6(repositories.orgId, inst.orgId),
-                  eq6(repositories.fullName, repoFullName),
-                  eq6(repositories.status, "active")
+                and7(
+                  eq7(repositories.orgId, inst.orgId),
+                  eq7(repositories.fullName, repoFullName),
+                  eq7(repositories.status, "active")
                 )
               ).limit(1);
               if (repo) {
@@ -7831,13 +7971,17 @@ function createGitHubWebhookRouter() {
                     isDemo: false
                   });
                   if (quota.allowed) {
-                    await triggerRealOrImportedScan({
+                    const enqueued = await enqueueWebhookPushScan({
                       orgId: inst.orgId,
                       repositoryId: repo.id,
-                      userId: 0,
-                      userEmail: "github-webhook",
-                      trigger: "webhook"
+                      branch: defaultBranch,
+                      deliveryId
                     });
+                    if (enqueued.deduplicated) {
+                      deduplicatedCount += 1;
+                    } else {
+                      queuedCount += 1;
+                    }
                   }
                 }
               }
@@ -7848,17 +7992,51 @@ function createGitHubWebhookRouter() {
               action: `webhook.${event || "event"}${action ? `.${action}` : ""}`,
               resourceType: "github_installation",
               resourceId: inst.id,
-              details: { repoFullName, deliveryId, verified: true }
+              details: { repoFullName, deliveryId, verified: true, queuedCount, deduplicatedCount }
             });
           }
         }
         await db.insert(webhookDeliveries).values({ deliveryId, event }).onConflictDoNothing({ target: webhookDeliveries.deliveryId });
-        res.json({ received: true, event, deliveryId });
+        res.status(queuedCount > 0 ? 202 : 200).json({
+          received: true,
+          event,
+          deliveryId,
+          ...event === "push" ? { queued: queuedCount, deduplicated: deduplicatedCount } : {}
+        });
       } catch {
         res.status(500).json({ error: "Webhook processing failed; GitHub may retry delivery." });
       }
     }
   );
+  return router;
+}
+function createInternalWorkerRouter() {
+  const router = Router();
+  router.use(express.json({ limit: "16kb" }));
+  router.post("/scans/process-queue", async (req, res) => {
+    const expected = (process.env.SCAN_WORKER_SECRET ?? "").trim();
+    if (!expected || expected.length < 16) {
+      res.status(503).json({
+        error: "SCAN_WORKER_SECRET is not configured (must be at least 16 characters)."
+      });
+      return;
+    }
+    const header = req.header("x-worker-secret") || req.header("authorization");
+    if (!verifyWorkerSecretHeader(header)) {
+      res.status(401).json({ error: "Invalid or missing worker secret." });
+      return;
+    }
+    const rawMax = Number.parseInt(String(req.body?.maxJobs ?? "3"), 10);
+    const maxJobs = Number.isFinite(rawMax) ? Math.min(10, Math.max(1, rawMax)) : 3;
+    const rawTarget = Number.parseInt(String(req.body?.scanJobId ?? ""), 10);
+    const targetJobId = Number.isFinite(rawTarget) && rawTarget > 0 ? rawTarget : void 0;
+    try {
+      const result = await processQueuedScanBatch({ maxJobs, targetJobId });
+      res.json({ ok: true, ...result });
+    } catch {
+      res.status(500).json({ error: "Scan queue worker encountered an error." });
+    }
+  });
   return router;
 }
 function createSecurityApiRouter() {
@@ -7920,7 +8098,7 @@ function createSecurityApiRouter() {
       res.json({ valid: false, available: false, normalized, reason: check.reason });
       return;
     }
-    const [existing] = await db.select({ id: users.id }).from(users).where(eq6(users.username, normalized)).limit(1);
+    const [existing] = await db.select({ id: users.id }).from(users).where(eq7(users.username, normalized)).limit(1);
     const available = !existing || existing.id === req.authContext.userId;
     res.json({
       valid: true,
@@ -7936,11 +8114,11 @@ function createSecurityApiRouter() {
       const activeOrg = memberships.find((m) => m.orgId === authCtx.activeOrgId) ?? memberships[0] ?? null;
       if (activeOrg && activeOrg.orgId !== authCtx.activeOrgId) {
         await withDbRetry(
-          () => db.update(users).set({ activeOrgId: activeOrg.orgId, updatedAt: /* @__PURE__ */ new Date() }).where(eq6(users.id, authCtx.userId))
+          () => db.update(users).set({ activeOrgId: activeOrg.orgId, updatedAt: /* @__PURE__ */ new Date() }).where(eq7(users.id, authCtx.userId))
         );
       }
       const [userRow] = await withDbRetry(
-        () => db.select().from(users).where(eq6(users.id, authCtx.userId)).limit(1)
+        () => db.select().from(users).where(eq7(users.id, authCtx.userId)).limit(1)
       );
       res.json({
         user: {
@@ -7980,7 +8158,7 @@ function createSecurityApiRouter() {
   });
   router.patch("/me", requireAuth, async (req, res) => {
     const userId = req.authContext.userId;
-    const [current] = await db.select().from(users).where(eq6(users.id, userId)).limit(1);
+    const [current] = await db.select().from(users).where(eq7(users.id, userId)).limit(1);
     const updates = {
       updatedAt: /* @__PURE__ */ new Date()
     };
@@ -8014,7 +8192,7 @@ function createSecurityApiRouter() {
         res.status(400).json({ error: check.reason || "Invalid username." });
         return;
       }
-      const [existing] = await db.select({ id: users.id }).from(users).where(eq6(users.username, normalized)).limit(1);
+      const [existing] = await db.select({ id: users.id }).from(users).where(eq7(users.username, normalized)).limit(1);
       if (existing && existing.id !== userId) {
         res.status(409).json({ error: "That username is already taken. Try another one." });
         return;
@@ -8027,7 +8205,7 @@ function createSecurityApiRouter() {
       updates.profileCompleted = true;
     }
     try {
-      const [updated] = await db.update(users).set(updates).where(eq6(users.id, userId)).returning();
+      const [updated] = await db.update(users).set(updates).where(eq7(users.id, userId)).returning();
       res.json({
         user: {
           id: updated.id,
@@ -8085,7 +8263,7 @@ function createSecurityApiRouter() {
       res.status(403).json({ error: "Forbidden: You are not a member of that workspace." });
       return;
     }
-    await db.update(users).set({ activeOrgId: targetOrgId, updatedAt: /* @__PURE__ */ new Date() }).where(eq6(users.id, req.authContext.userId));
+    await db.update(users).set({ activeOrgId: targetOrgId, updatedAt: /* @__PURE__ */ new Date() }).where(eq7(users.id, req.authContext.userId));
     res.json({ activeOrgId: targetOrgId });
   });
   router.get("/dashboard", requireAuth, requireOrgMembership, async (req, res) => {
@@ -8143,7 +8321,7 @@ function createSecurityApiRouter() {
     let shouldSendEmail = true;
     const orgId = authCtx.activeOrgId;
     if (orgId) {
-      const [org] = await db.select({ name: organisations.name, settingsJson: organisations.settingsJson }).from(organisations).where(eq6(organisations.id, orgId)).limit(1);
+      const [org] = await db.select({ name: organisations.name, settingsJson: organisations.settingsJson }).from(organisations).where(eq7(organisations.id, orgId)).limit(1);
       if (org) {
         workspaceName = org.name;
         const notifSettings = parseNotificationSettings(org.settingsJson);
@@ -8181,7 +8359,7 @@ function createSecurityApiRouter() {
     });
   });
   router.post("/notifications/read-all", requireAuth, requireOrgMembership, async (req, res) => {
-    await db.update(notifications).set({ read: true }).where(eq6(notifications.orgId, req.orgContext.orgId));
+    await db.update(notifications).set({ read: true }).where(eq7(notifications.orgId, req.orgContext.orgId));
     res.json({ ok: true });
   });
   router.get("/repositories", requireAuth, requireOrgMembership, async (req, res) => {
@@ -8197,14 +8375,14 @@ function createSecurityApiRouter() {
       res.status(400).json({ error: "Invalid repository ID." });
       return;
     }
-    const [repo] = await db.select().from(repositories).where(and6(eq6(repositories.id, repoId), eq6(repositories.orgId, req.orgContext.orgId))).limit(1);
+    const [repo] = await db.select().from(repositories).where(and7(eq7(repositories.id, repoId), eq7(repositories.orgId, req.orgContext.orgId))).limit(1);
     if (!repo) {
       res.status(404).json({ error: "Repository not found." });
       return;
     }
     const [findings, scans] = await Promise.all([
       listFindingsFiltered(req.orgContext.orgId, { repositoryId: repo.id, pageSize: 100 }),
-      db.select().from(scanJobs).where(and6(eq6(scanJobs.orgId, req.orgContext.orgId), eq6(scanJobs.repositoryId, repo.id))).orderBy(desc4(scanJobs.createdAt)).limit(20)
+      db.select().from(scanJobs).where(and7(eq7(scanJobs.orgId, req.orgContext.orgId), eq7(scanJobs.repositoryId, repo.id))).orderBy(desc4(scanJobs.createdAt)).limit(20)
     ]);
     res.json({
       repository: repo,
@@ -8226,7 +8404,7 @@ function createSecurityApiRouter() {
       ...criticality ? { businessCriticality: criticality } : {},
       ...internetExposed !== void 0 ? { internetExposed } : {},
       updatedAt: /* @__PURE__ */ new Date()
-    }).where(and6(eq6(repositories.id, repoId), eq6(repositories.orgId, req.orgContext.orgId))).returning();
+    }).where(and7(eq7(repositories.id, repoId), eq7(repositories.orgId, req.orgContext.orgId))).returning();
     if (!updated) {
       res.status(404).json({ error: "Repository not found." });
       return;
@@ -8311,7 +8489,7 @@ function createSecurityApiRouter() {
       res.status(400).json({ error: "Invalid repository ID." });
       return;
     }
-    const [updated] = await db.update(repositories).set({ status: "disconnected", updatedAt: /* @__PURE__ */ new Date() }).where(and6(eq6(repositories.id, repoId), eq6(repositories.orgId, req.orgContext.orgId))).returning();
+    const [updated] = await db.update(repositories).set({ status: "disconnected", updatedAt: /* @__PURE__ */ new Date() }).where(and7(eq7(repositories.id, repoId), eq7(repositories.orgId, req.orgContext.orgId))).returning();
     if (!updated) {
       res.status(404).json({ error: "Repository not found." });
       return;
@@ -8371,7 +8549,7 @@ function createSecurityApiRouter() {
   });
   router.get("/integrations/github", requireAuth, requireOrgMembership, async (req, res) => {
     const [installations, scanners] = await Promise.all([
-      db.select().from(githubInstallations).where(eq6(githubInstallations.orgId, req.orgContext.orgId)).orderBy(desc4(githubInstallations.createdAt)),
+      db.select().from(githubInstallations).where(eq7(githubInstallations.orgId, req.orgContext.orgId)).orderBy(desc4(githubInstallations.createdAt)),
       detectScannerBinaries()
     ]);
     res.json({
@@ -8424,12 +8602,12 @@ function createSecurityApiRouter() {
       res.status(400).json({ error: "Invalid installation ID." });
       return;
     }
-    const [inst] = await db.update(githubInstallations).set({ status: "disconnected", updatedAt: /* @__PURE__ */ new Date() }).where(and6(eq6(githubInstallations.id, instId), eq6(githubInstallations.orgId, req.orgContext.orgId))).returning();
+    const [inst] = await db.update(githubInstallations).set({ status: "disconnected", updatedAt: /* @__PURE__ */ new Date() }).where(and7(eq7(githubInstallations.id, instId), eq7(githubInstallations.orgId, req.orgContext.orgId))).returning();
     if (!inst) {
       res.status(404).json({ error: "GitHub installation not found." });
       return;
     }
-    await db.update(repositories).set({ status: "disconnected", updatedAt: /* @__PURE__ */ new Date() }).where(and6(eq6(repositories.installationId, instId), eq6(repositories.orgId, req.orgContext.orgId)));
+    await db.update(repositories).set({ status: "disconnected", updatedAt: /* @__PURE__ */ new Date() }).where(and7(eq7(repositories.installationId, instId), eq7(repositories.orgId, req.orgContext.orgId)));
     await logAuditEvent({
       orgId: req.orgContext.orgId,
       actorUserId: req.authContext.userId,
@@ -8453,7 +8631,7 @@ function createSecurityApiRouter() {
     const rows = await db.select({
       scan: scanJobs,
       repoName: repositories.fullName
-    }).from(scanJobs).innerJoin(repositories, eq6(scanJobs.repositoryId, repositories.id)).where(eq6(scanJobs.orgId, req.orgContext.orgId)).orderBy(desc4(scanJobs.createdAt)).limit(50);
+    }).from(scanJobs).innerJoin(repositories, eq7(scanJobs.repositoryId, repositories.id)).where(eq7(scanJobs.orgId, req.orgContext.orgId)).orderBy(desc4(scanJobs.createdAt)).limit(50);
     res.json({
       scans: rows.map((r) => ({
         ...r.scan,
@@ -8503,7 +8681,7 @@ function createSecurityApiRouter() {
     const [row] = await db.select({
       finding: securityFindings,
       repo: repositories
-    }).from(securityFindings).innerJoin(repositories, eq6(securityFindings.repositoryId, repositories.id)).where(and6(eq6(securityFindings.id, findingId), eq6(securityFindings.orgId, orgId))).limit(1);
+    }).from(securityFindings).innerJoin(repositories, eq7(securityFindings.repositoryId, repositories.id)).where(and7(eq7(securityFindings.id, findingId), eq7(securityFindings.orgId, orgId))).limit(1);
     if (!row) {
       res.status(404).json({ error: "Security finding not found." });
       return;
@@ -8513,10 +8691,10 @@ function createSecurityApiRouter() {
       email: users.email,
       displayName: users.displayName,
       username: users.username
-    }).from(organisationMemberships).innerJoin(users, eq6(organisationMemberships.userId, users.id)).where(
-      and6(
-        eq6(organisationMemberships.orgId, orgId),
-        eq6(organisationMemberships.status, "active")
+    }).from(organisationMemberships).innerJoin(users, eq7(organisationMemberships.userId, users.id)).where(
+      and7(
+        eq7(organisationMemberships.orgId, orgId),
+        eq7(organisationMemberships.status, "active")
       )
     );
     if (row.finding.isDemo) {
@@ -8529,16 +8707,16 @@ function createSecurityApiRouter() {
       });
       return;
     }
-    const [latestOcc] = await db.select({ filePath: findingOccurrences.filePath }).from(findingOccurrences).where(and6(eq6(findingOccurrences.findingId, findingId), eq6(findingOccurrences.orgId, orgId))).orderBy(desc4(findingOccurrences.detectedAt)).limit(1);
+    const [latestOcc] = await db.select({ filePath: findingOccurrences.filePath }).from(findingOccurrences).where(and7(eq7(findingOccurrences.findingId, findingId), eq7(findingOccurrences.orgId, orgId))).orderBy(desc4(findingOccurrences.detectedAt)).limit(1);
     let installationToken;
     const ghCfg = getGitHubAppConfig();
     if (row.repo.installationId && ghCfg.configured) {
       const [inst] = await db.select().from(githubInstallations).where(
-        and6(
-          eq6(githubInstallations.id, row.repo.installationId),
-          eq6(githubInstallations.orgId, orgId),
-          eq6(githubInstallations.isDemo, false),
-          eq6(githubInstallations.status, "connected")
+        and7(
+          eq7(githubInstallations.id, row.repo.installationId),
+          eq7(githubInstallations.orgId, orgId),
+          eq7(githubInstallations.isDemo, false),
+          eq7(githubInstallations.status, "connected")
         )
       ).limit(1);
       if (inst) {
@@ -8571,10 +8749,10 @@ function createSecurityApiRouter() {
     const note = sanitizePlainText(req.body?.note, 400);
     if (assigneeUserId) {
       const [member] = await db.select().from(organisationMemberships).where(
-        and6(
-          eq6(organisationMemberships.orgId, req.orgContext.orgId),
-          eq6(organisationMemberships.userId, assigneeUserId),
-          eq6(organisationMemberships.status, "active")
+        and7(
+          eq7(organisationMemberships.orgId, req.orgContext.orgId),
+          eq7(organisationMemberships.userId, assigneeUserId),
+          eq7(organisationMemberships.status, "active")
         )
       ).limit(1);
       if (!member) {
@@ -8587,7 +8765,7 @@ function createSecurityApiRouter() {
       ...team !== void 0 ? { team } : {},
       ...dueDate !== void 0 ? { dueDate } : {},
       updatedAt: /* @__PURE__ */ new Date()
-    }).where(and6(eq6(securityFindings.id, findingId), eq6(securityFindings.orgId, req.orgContext.orgId))).returning();
+    }).where(and7(eq7(securityFindings.id, findingId), eq7(securityFindings.orgId, req.orgContext.orgId))).returning();
     if (!updated) {
       res.status(404).json({ error: "Finding not found." });
       return;
@@ -8645,7 +8823,7 @@ function createSecurityApiRouter() {
       verifiedAt: normalizedStatus === "verified" ? now : null,
       resolvedAt: isClosed ? now : null,
       updatedAt: now
-    }).where(and6(eq6(securityFindings.id, findingId), eq6(securityFindings.orgId, req.orgContext.orgId))).returning();
+    }).where(and7(eq7(securityFindings.id, findingId), eq7(securityFindings.orgId, req.orgContext.orgId))).returning();
     if (!updated) {
       res.status(404).json({ error: "Finding not found." });
       return;
@@ -8677,7 +8855,7 @@ function createSecurityApiRouter() {
       res.status(400).json({ error: "An expiry date (YYYY-MM-DD) is required to accept a risk." });
       return;
     }
-    const [finding] = await db.select().from(securityFindings).where(and6(eq6(securityFindings.id, findingId), eq6(securityFindings.orgId, req.orgContext.orgId))).limit(1);
+    const [finding] = await db.select().from(securityFindings).where(and7(eq7(securityFindings.id, findingId), eq7(securityFindings.orgId, req.orgContext.orgId))).limit(1);
     if (!finding) {
       res.status(404).json({ error: "Finding not found." });
       return;
@@ -8690,7 +8868,7 @@ function createSecurityApiRouter() {
       approvedByEmail: req.authContext.email,
       expiresAt
     }).returning();
-    const [updated] = await db.update(securityFindings).set({ status: "accepted_risk", updatedAt: /* @__PURE__ */ new Date() }).where(and6(eq6(securityFindings.id, findingId), eq6(securityFindings.orgId, req.orgContext.orgId))).returning();
+    const [updated] = await db.update(securityFindings).set({ status: "accepted_risk", updatedAt: /* @__PURE__ */ new Date() }).where(and7(eq7(securityFindings.id, findingId), eq7(securityFindings.orgId, req.orgContext.orgId))).returning();
     await logAuditEvent({
       orgId: req.orgContext.orgId,
       actorUserId: req.authContext.userId,
@@ -8709,7 +8887,7 @@ function createSecurityApiRouter() {
       return;
     }
     const note = redactSecrets(sanitizePlainText(req.body?.note, 400));
-    const [finding] = await db.select().from(securityFindings).where(and6(eq6(securityFindings.id, findingId), eq6(securityFindings.orgId, req.orgContext.orgId))).limit(1);
+    const [finding] = await db.select().from(securityFindings).where(and7(eq7(securityFindings.id, findingId), eq7(securityFindings.orgId, req.orgContext.orgId))).limit(1);
     if (!finding) {
       res.status(404).json({ error: "Finding not found." });
       return;
@@ -8723,7 +8901,7 @@ function createSecurityApiRouter() {
       rotationConfirmedAt: now,
       rotationConfirmedByUserId: req.authContext.userId,
       updatedAt: now
-    }).where(and6(eq6(securityFindings.id, findingId), eq6(securityFindings.orgId, req.orgContext.orgId))).returning();
+    }).where(and7(eq7(securityFindings.id, findingId), eq7(securityFindings.orgId, req.orgContext.orgId))).returning();
     await logAuditEvent({
       orgId: req.orgContext.orgId,
       actorUserId: req.authContext.userId,
@@ -8752,7 +8930,7 @@ function createSecurityApiRouter() {
       res.status(400).json({ error: "Comment text cannot be empty." });
       return;
     }
-    const [finding] = await db.select({ id: securityFindings.id }).from(securityFindings).where(and6(eq6(securityFindings.id, findingId), eq6(securityFindings.orgId, req.orgContext.orgId))).limit(1);
+    const [finding] = await db.select({ id: securityFindings.id }).from(securityFindings).where(and7(eq7(securityFindings.id, findingId), eq7(securityFindings.orgId, req.orgContext.orgId))).limit(1);
     if (!finding) {
       res.status(404).json({ error: "Finding not found." });
       return;
@@ -8893,7 +9071,7 @@ function createSecurityApiRouter() {
     }
   });
   router.get("/reports", requireAuth, requireOrgMembership, async (req, res) => {
-    const rows = await db.select().from(reports).where(eq6(reports.orgId, req.orgContext.orgId)).orderBy(desc4(reports.createdAt)).limit(30);
+    const rows = await db.select().from(reports).where(eq7(reports.orgId, req.orgContext.orgId)).orderBy(desc4(reports.createdAt)).limit(30);
     res.json({ reports: rows });
   });
   router.post("/reports", requireAuth, requireOrgMembership, requireWriteAccess, async (req, res) => {
@@ -8920,7 +9098,7 @@ function createSecurityApiRouter() {
       createdAt: organisationMemberships.createdAt,
       displayName: users.displayName,
       jobTitle: users.jobTitle
-    }).from(organisationMemberships).leftJoin(users, eq6(organisationMemberships.userId, users.id)).where(eq6(organisationMemberships.orgId, req.orgContext.orgId)).orderBy(organisationMemberships.id);
+    }).from(organisationMemberships).leftJoin(users, eq7(organisationMemberships.userId, users.id)).where(eq7(organisationMemberships.orgId, req.orgContext.orgId)).orderBy(organisationMemberships.id);
     res.json({
       members: rows.map((m) => ({ ...m, role: normalizeWorkspaceRole(m.role) }))
     });
@@ -8932,7 +9110,7 @@ function createSecurityApiRouter() {
       res.status(400).json({ error: "Please provide a valid work email address." });
       return;
     }
-    const [existingUser] = await db.select().from(users).where(eq6(users.email, email)).limit(1);
+    const [existingUser] = await db.select().from(users).where(eq7(users.email, email)).limit(1);
     const [membership] = await db.insert(organisationMemberships).values({
       orgId: req.orgContext.orgId,
       userId: existingUser?.id ?? null,
@@ -8966,9 +9144,9 @@ function createSecurityApiRouter() {
     }
     const role = normalizeWorkspaceRole(req.body?.role);
     const [updated] = await db.update(organisationMemberships).set({ role, updatedAt: /* @__PURE__ */ new Date() }).where(
-      and6(
-        eq6(organisationMemberships.id, membershipId),
-        eq6(organisationMemberships.orgId, req.orgContext.orgId)
+      and7(
+        eq7(organisationMemberships.id, membershipId),
+        eq7(organisationMemberships.orgId, req.orgContext.orgId)
       )
     ).returning();
     if (!updated) {
@@ -8989,7 +9167,7 @@ function createSecurityApiRouter() {
   router.get("/audit-logs", requireAuth, requireOrgMembership, async (req, res) => {
     const actionFilter = typeof req.query.action === "string" ? req.query.action.trim().toLowerCase() : "";
     const actorFilter = typeof req.query.actor === "string" ? req.query.actor.trim().toLowerCase() : "";
-    const rawLogs = await db.select().from(auditLogs).where(eq6(auditLogs.orgId, req.orgContext.orgId)).orderBy(desc4(auditLogs.createdAt)).limit(250);
+    const rawLogs = await db.select().from(auditLogs).where(eq7(auditLogs.orgId, req.orgContext.orgId)).orderBy(desc4(auditLogs.createdAt)).limit(250);
     const filtered = rawLogs.filter((l) => {
       if (actionFilter && !l.action.toLowerCase().includes(actionFilter)) return false;
       if (actorFilter && !l.actorEmail.toLowerCase().includes(actorFilter)) return false;
@@ -8998,7 +9176,7 @@ function createSecurityApiRouter() {
     res.json({ logs: filtered });
   });
   router.get("/org", requireAuth, requireOrgMembership, async (req, res) => {
-    const [org] = await db.select().from(organisations).where(eq6(organisations.id, req.orgContext.orgId)).limit(1);
+    const [org] = await db.select().from(organisations).where(eq7(organisations.id, req.orgContext.orgId)).limit(1);
     res.json({ organisation: org });
   });
   router.patch("/org", requireAuth, requireOrgMembership, requireOrgAdmin, async (req, res) => {
@@ -9012,7 +9190,7 @@ function createSecurityApiRouter() {
       ...sizeBand ? { sizeBand } : {},
       ...settingsObj ? { settingsJson: JSON.stringify(settingsObj).slice(0, 2e3) } : {},
       updatedAt: /* @__PURE__ */ new Date()
-    }).where(eq6(organisations.id, req.orgContext.orgId)).returning();
+    }).where(eq7(organisations.id, req.orgContext.orgId)).returning();
     await logAuditEvent({
       orgId: req.orgContext.orgId,
       actorUserId: req.authContext.userId,
@@ -10323,6 +10501,7 @@ async function createServer() {
   });
   app.use("/api/integrations/github", createGitHubWebhookRouter());
   app.use("/api/security", createSecurityApiRouter());
+  app.use("/api/internal", createInternalWorkerRouter());
   app.use(express2.json({ limit: "64kb" }));
   app.post("/api/problem-finder", async (req, res) => {
     const query = sanitizeText(req.body?.query, 1e3);

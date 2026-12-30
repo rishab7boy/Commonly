@@ -668,11 +668,12 @@ export async function executeDemoScanForRepo(params: {
 export async function triggerRealOrImportedScan(params: {
   orgId: number;
   repositoryId: number;
-  userId: number;
+  userId: number | null;
   userEmail: string;
   trigger?: 'manual' | 'webhook';
   trivyJson?: unknown;
   osvJson?: unknown;
+  existingJobId?: number;
 }) {
   const [repo] = await db
     .select()
@@ -690,21 +691,41 @@ export async function triggerRealOrImportedScan(params: {
   }
 
   const startedAt = new Date();
-  const [job] = await db
-    .insert(scanJobs)
-    .values({
-      orgId: params.orgId,
-      repositoryId: repo.id,
-      scanner: 'combined',
-      status: 'running',
-      trigger: params.trigger ?? 'manual',
-      branch: targetBranch,
-      isComplete: false,
-      isDemo: false,
-      startedAt,
-      createdByUserId: params.userId,
-    })
-    .returning();
+  let job;
+  if (params.existingJobId) {
+    const [updated] = await db
+      .update(scanJobs)
+      .set({
+        status: 'running',
+        branch: targetBranch,
+        isComplete: false,
+        startedAt,
+        errorMessage: null,
+      })
+      .where(and(eq(scanJobs.id, params.existingJobId), eq(scanJobs.orgId, params.orgId)))
+      .returning();
+    if (!updated) {
+      throw new Error('Queued scan job not found.');
+    }
+    job = updated;
+  } else {
+    const [inserted] = await db
+      .insert(scanJobs)
+      .values({
+        orgId: params.orgId,
+        repositoryId: repo.id,
+        scanner: 'combined',
+        status: 'running',
+        trigger: params.trigger ?? 'manual',
+        branch: targetBranch,
+        isComplete: false,
+        isDemo: false,
+        startedAt,
+        createdByUserId: params.userId ?? null,
+      })
+      .returning();
+    job = inserted;
+  }
 
   const repoCtx = {
     repoFullName: repo.fullName,

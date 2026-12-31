@@ -44,6 +44,7 @@ type ValidToolId =
   | 'tool-pdf-merge'
   | 'tool-pdf-compress'
   | 'tool-image-resize'
+  | 'tool-scam-check'
   | 'doc-application-letter'
   | 'doc-cover-letter'
   | 'doc-resume'
@@ -91,6 +92,7 @@ const VALID_TOOL_IDS = new Set<ValidToolId>([
   'tool-pdf-merge',
   'tool-pdf-compress',
   'tool-image-resize',
+  'tool-scam-check',
   'doc-application-letter',
   'doc-cover-letter',
   'doc-resume',
@@ -488,6 +490,24 @@ function keywordRouteProblem(query: string, note?: string): ProblemFinderResult 
       tool: 'tool-pdf-compress',
       title: 'Compress PDF',
       summary: 'Optimize PDF structure locally in your browser to reduce file size where redundant objects exist.',
+      followUps: [],
+      matched: true,
+      mode: 'fallback',
+      note,
+    };
+  }
+
+  if (
+    /\b(scam\s*check|scam|scammer|fraud|fraudulent|phishing|dhoka|dhokha|thagi|farzi)\b|\b(spam|fake|suspicious|nakli)\s+(sms|msg|message|whatsapp|link|kyc|otp)\b|\b(check|verify)\s+(this\s+)?(sms|whatsapp|suspicious)\s*(message|msg)?\b|फर्जी|धोखा|ठगी|स्कैम/i.test(
+      q
+    )
+  ) {
+    return {
+      category: 'Browser Safety Tools',
+      tool: 'tool-scam-check',
+      title: 'ScamCheck',
+      summary:
+        'Open ScamCheck to paste the suspicious SMS or WhatsApp message and check it privately on your device.',
       followUps: [],
       matched: true,
       mode: 'fallback',
@@ -918,6 +938,7 @@ Available tools:
 - "tool-pdf-merge": Combine multiple PDF files in the browser.
 - "tool-pdf-compress": Optimize/compress a PDF file in the browser.
 - "tool-image-resize": Resize JPG/PNG image dimensions and quality in the browser.
+- "tool-scam-check": Check suspicious SMS or WhatsApp messages privately on the user's device for common scam warning signs (English and Hindi).
 - "doc-application-letter": Formal application or request letter builder (A4 PDF).
 - "doc-cover-letter": Job or internship cover letter builder (A4 PDF).
 - "doc-resume": Editable resume builder (A4 PDF).
@@ -925,7 +946,7 @@ Available tools:
 - "help-bill-explainer": Plain-language explainer for pasted utility bills, invoices, or notices.
 - "none": Use when the request is outside all tools above (e.g., medical diagnosis, coding, legal representation, filing taxes, booking travel, etc.).
 
-Return up to 2 short, practical follow-up questions only if helpful to pre-fill the matched tool (otherwise return an empty array).`;
+Return up to 2 short, practical follow-up questions only if helpful to pre-fill the matched tool (otherwise return an empty array). For "tool-scam-check", always return an empty followUps array so users paste the message privately on the ScamCheck page.`;
 
       const { interaction } = await runGeminiWithFallback(
         ai,
@@ -964,6 +985,7 @@ Return up to 2 short, practical follow-up questions only if helpful to pre-fill 
                     'tool-pdf-merge',
                     'tool-pdf-compress',
                     'tool-image-resize',
+                    'tool-scam-check',
                     'doc-application-letter',
                     'doc-cover-letter',
                     'doc-resume',
@@ -1014,8 +1036,11 @@ Return up to 2 short, practical follow-up questions only if helpful to pre-fill 
         ? (parsed.tool as ValidToolId)
         : 'none';
 
-      const followUps: FollowUpQuestion[] = Array.isArray(parsed.followUps)
-        ? parsed.followUps.slice(0, 3).map((q, idx): FollowUpQuestion => ({
+      const followUps: FollowUpQuestion[] =
+        toolId === 'tool-scam-check'
+          ? []
+          : Array.isArray(parsed.followUps)
+            ? parsed.followUps.slice(0, 3).map((q, idx): FollowUpQuestion => ({
             id: sanitizeText(q.id, 40) || `q_${idx}`,
             question: sanitizeText(q.question, 160),
             placeholder: sanitizeText(q.placeholder, 100),
@@ -1691,6 +1716,7 @@ Return up to 2 short, practical follow-up questions only if helpful to pre-fill 
     '/forms',
     '/documents',
     '/tools',
+    '/scam-check',
     '/calculators',
     '/everyday-help',
     '/intro',
@@ -1760,6 +1786,7 @@ Return up to 2 short, practical follow-up questions only if helpful to pre-fill 
         { re: /^(open|go to|show|take me to)\s+(the\s+)?forms?$/, route: '/forms', label: 'Forms' },
         { re: /^(open|go to|show|take me to)\s+(the\s+)?calculators?$/, route: '/calculators', label: 'Calculators' },
         { re: /^(open|go to|show|take me to)\s+(the\s+)?tools?$/, route: '/tools', label: 'PDF & Image Tools' },
+        { re: /^(open|go to|show|take me to)\s+(the\s+)?scam\s*check$/, route: '/scam-check', label: 'ScamCheck' },
         { re: /^(open|go to|show|take me to)\s+(the\s+)?(intro|intro video)$/, route: '/intro', label: 'Intro Video' },
         { re: /^(open|go to|show|take me to)\s+(the\s+)?home(\s+page)?$/, route: '/', label: 'Home' },
         { re: /^(open|go to|show|take me to)\s+(the\s+)?(sign\s*in|login|auth)$/, route: '/auth', label: 'Sign In' },
@@ -1796,11 +1823,13 @@ Your job is to help visitors, teams, and engineers:
 - Help troubleshoot sign-in issues clearly (e.g., for Firebase auth/unauthorized-domain, tell them to add their preview hostname to Firebase Authentication -> Settings -> Authorized domains; for blocked popups, suggest Email/Password sign-in).
 - Keep answers concise, warm, plain-language, and practical (usually 2-6 sentences or short bullet points). No markdown asterisks or giant essays.
 - NEVER ask users to paste passwords, API keys, OTPs, or private keys.
-- Only include suggestedActions and navigate clientActions using these exact routes: "/", "/security", "/security/repositories", "/security/findings", "/security/assistant", "/security/scans", "/security/reports", "/security/documents", "/security/compliance", "/security/digest", "/security/audit", "/security/team", "/security/integrations", "/security/settings", "/workspace", "/forms", "/documents", "/tools", "/calculators", "/everyday-help", "/intro", "/poster", "/trust", "/auth". Return 0-2 relevant suggestedActions:
+- If someone pastes a suspicious SMS or WhatsApp message or asks whether a message is a scam or fraud, tell them ScamCheck ("/scam-check") checks it privately on their device in the browser (do not claim text typed into this assistant is never sent to the server), and suggest or navigate to "/scam-check".
+- Only include suggestedActions and navigate clientActions using these exact routes: "/", "/security", "/security/repositories", "/security/findings", "/security/assistant", "/security/scans", "/security/reports", "/security/documents", "/security/compliance", "/security/digest", "/security/audit", "/security/team", "/security/integrations", "/security/settings", "/workspace", "/forms", "/documents", "/tools", "/scam-check", "/calculators", "/everyday-help", "/intro", "/poster", "/trust", "/auth". Return 0-2 relevant suggestedActions:
   * Client invoices, proposals/SOW, PRDs, meeting notes, NDAs, SOPs, bug reports, release checklists, HR docs, support replies, vendor matrix -> route "/workspace" (tabs: invoice, proposal, prd, meeting, nda, sop, bug, release, hr, support, vendor)
   * Form auto-fill, blank fillable PDF, scholarship letter -> route "/forms" (tabs: assistant, upload, scholarship)
   * Resumes, cover letters, formal application letters -> route "/documents" (tabs: resume, cover, application)
   * Image to PDF, merge/compress PDF, image resize -> route "/tools" (tabs: img-to-pdf, merge, compress, resize)
+  * Check suspicious SMS/WhatsApp message for scam or fraud warning signs -> route "/scam-check"
   * Target CGPA, SGPA, percentage, attendance, study planner -> route "/calculators" (tabs: target, sgpa, cgpa, percentage, attendance, study)
   * Complaint/refund/warranty letters, bill explainer -> route "/everyday-help"
   * Risk dashboard, repos, live scans, findings, reports, documents, compliance, digest, audit -> route "/security" (or matching "/security/*" page)

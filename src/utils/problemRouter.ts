@@ -207,6 +207,33 @@ export const TOOL_DIRECTORY: ToolDirectoryEntry[] = [
     keywords: ['image resize', 'resize photo', 'resize image', 'photo kb', 'reduce image size', 'dimensions'],
   },
   {
+    id: 'tool-scam-check',
+    title: 'ScamCheck',
+    category: 'Browser Safety Tools',
+    mode: 'tool',
+    route: '/scam-check',
+    buttonLabel: 'Open ScamCheck',
+    description: 'Check suspicious SMS or WhatsApp messages privately inside your browser for common warning signs.',
+    keywords: [
+      'scamcheck',
+      'scam check',
+      'scam',
+      'fraud',
+      'phishing',
+      'suspicious message',
+      'sms scam',
+      'whatsapp scam',
+      'yeh message fraud hai kya',
+      'dhoka',
+      'thagi',
+      'farzi',
+      'स्कैम',
+      'धोखा',
+      'फर्जी',
+      '1930',
+    ],
+  },
+  {
     id: 'doc-application-letter',
     title: 'Application letter builder',
     category: 'Documents',
@@ -677,6 +704,23 @@ export function localRouteProblem(
       tool: 'tool-pdf-compress',
       title: 'Compress PDF',
       summary: 'Optimize PDF structure locally in your browser to reduce file size where redundant objects exist.',
+      followUps: [],
+      matched: true,
+      mode: 'local',
+    };
+  }
+
+  if (
+    /\b(scam\s*check|scam|scammer|fraud|fraudulent|phishing|dhoka|dhokha|thagi|farzi)\b|\b(spam|fake|suspicious|nakli)\s+(sms|msg|message|whatsapp|link|kyc|otp)\b|\b(check|verify)\s+(this\s+)?(sms|whatsapp|suspicious)\s*(message|msg)?\b|फर्जी|धोखा|ठगी|स्कैम/i.test(
+      q
+    )
+  ) {
+    return {
+      category: 'Browser Safety Tools',
+      tool: 'tool-scam-check',
+      title: 'ScamCheck',
+      summary:
+        'Open ScamCheck to paste the suspicious SMS or WhatsApp message and check it privately on your device.',
       followUps: [],
       matched: true,
       mode: 'local',

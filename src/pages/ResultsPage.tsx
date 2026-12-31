@@ -10,7 +10,8 @@ interface ResultsPageProps {
   onOpenTool: (route: AppRoute, tab?: string, prefill?: Record<string, string>) => void;
 }
 
-const AVAILABLE_FALLBACK_TOOLS: Array<{ label: string; route: AppRoute; tab: string }> = [
+const AVAILABLE_FALLBACK_TOOLS: Array<{ label: string; route: AppRoute; tab?: string }> = [
+  { label: 'ScamCheck (SMS / WhatsApp warning check)', route: '/scam-check' },
   { label: 'Student Calculators (SGPA, CGPA, Target CGPA, %)', route: '/calculators', tab: 'target' },
   { label: 'Attendance 75% & Exam Countdown Planner', route: '/calculators', tab: 'attendance' },
   { label: 'Unit, Age, Date & Word Counter', route: '/calculators', tab: 'unit-age-date' },

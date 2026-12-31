@@ -12,6 +12,7 @@ import {
   FileText,
   FileUp,
   LifeBuoy,
+  ShieldAlert,
   ShieldCheck,
   Trash2,
   Wand2,
@@ -496,8 +497,9 @@ export function ToolsPage({ initialTab, prefill, onNavigate }: ToolsPageProps) {
       </div>
 
       {onNavigate && (
-        <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {[
+            { route: '/scam-check' as AppRoute, label: 'ScamCheck', desc: 'Check suspicious SMS & WhatsApp', icon: ShieldAlert },
             { route: '/workspace' as AppRoute, label: 'Business Ops', desc: 'PRDs, invoices, postmortems', icon: Briefcase },
             { route: '/forms' as AppRoute, label: 'Forms', desc: 'PDF field explainer & autofill', icon: Wand2 },
             { route: '/documents' as AppRoute, label: 'Documents', desc: 'Letters, cover notes, resumes', icon: FileText },

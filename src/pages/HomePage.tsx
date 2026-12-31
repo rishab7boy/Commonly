@@ -16,6 +16,7 @@ import {
   Loader2,
   Play,
   Search,
+  ShieldAlert,
   ShieldCheck,
   Wand2,
   X,
@@ -168,6 +169,19 @@ const CAPABILITIES: CapabilityItem[] = [
     keywords: 'risk dashboard triage vulnerabilities overview health rbac',
   },
   {
+    id: 'cap-scam-check',
+    category: 'files',
+    categoryLabel: 'Safety',
+    icon: ShieldAlert,
+    title: 'ScamCheck (EN / हिन्दी)',
+    description:
+      'Paste a suspicious SMS or WhatsApp message to spot warning signs and plain reasons inside your browser, with 1930 and cybercrime.gov.in links.',
+    meta: 'Browser-only · Free',
+    cta: 'Open ScamCheck',
+    route: '/scam-check',
+    keywords: 'scamcheck scam fraud phishing sms whatsapp 1930 dhoka thagi farzi hindi',
+  },
+  {
     id: 'cap-repos',
     category: 'workspace',
     categoryLabel: 'Workspace',
@@ -287,6 +301,7 @@ const CATEGORY_TABS: Array<{ id: CapabilityCategory; label: string }> = [
 ];
 
 const QUICK_STARTERS = [
+  'Is this message a scam?',
   'Write a PRD & API brief',
   'Create a client GST invoice',
   'Auto-fill a vendor PDF form',
@@ -302,6 +317,7 @@ const TARGET_CUSTOMERS = [
 ];
 
 export function HomePage({
+  language,
   onSearchProblem,
   isSearching,
   onNavigateWithTab,
@@ -551,6 +567,88 @@ export function HomePage({
           </div>
         </section>
       )}
+
+      {/* Featured Tool: ScamCheck */}
+      <section className="border-b border-neutral-200 bg-white dark:border-neutral-800 dark:bg-[#090D16]">
+        <div className="mx-auto max-w-6xl px-4 py-12 sm:px-6">
+          <div className="rounded-2xl border border-neutral-300 bg-neutral-50 p-6 sm:p-8 dark:border-neutral-700 dark:bg-[#0F172A]">
+            <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-center">
+              <div className="max-w-2xl space-y-2.5">
+                <p className="inline-flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-[#E11D48] dark:text-[#FB7185]">
+                  <ShieldAlert className="h-4 w-4" aria-hidden="true" />
+                  <span>
+                    {language === 'hi'
+                      ? 'विशेष टूल · केवल ब्राउज़र में जाँच'
+                      : 'Featured Tool · Browser-only check'}
+                  </span>
+                </p>
+                <h2 className="text-2xl font-bold tracking-tight text-neutral-950 sm:text-3xl dark:text-white">
+                  {language === 'hi'
+                    ? 'ScamCheck: संदिग्ध SMS या WhatsApp संदेश जाँचें'
+                    : 'ScamCheck: check a suspicious SMS or WhatsApp message'}
+                </h2>
+                <p className="text-sm leading-relaxed text-neutral-600 sm:text-base dark:text-neutral-300">
+                  {language === 'hi'
+                    ? 'जवाब देने या लिंक खोलने से पहले जोखिम स्कोर, चेतावनी संकेत, आम स्कैम गाइड और आगे के कदम अंग्रेज़ी और हिंदी में देखें। ScamCheck पेज पर संदेश केवल आपके डिवाइस पर जाँचा जाता है।'
+                    : 'See a risk score, matched warning signs, scoring breakdown, and next steps in English and Hindi before you click or reply. Messages pasted on the ScamCheck page are checked privately on your device.'}
+                </p>
+              </div>
+              <div className="flex shrink-0 flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => onNavigateWithTab('/scam-check')}
+                  className="inline-flex min-h-[46px] items-center gap-2 rounded-xl bg-neutral-950 px-5 text-sm font-semibold text-white whitespace-nowrap transition-colors hover:bg-neutral-800 active:scale-[0.985] dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200"
+                >
+                  <ShieldAlert className="h-4 w-4" aria-hidden="true" />
+                  <span>{language === 'hi' ? 'ScamCheck खोलें' : 'Open ScamCheck'}</span>
+                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigateWithTab('/trust')}
+                  className="inline-flex min-h-[46px] items-center gap-2 rounded-xl border border-neutral-300 bg-white px-4 text-sm font-semibold text-neutral-900 whitespace-nowrap transition-colors hover:border-neutral-950 dark:border-neutral-700 dark:bg-neutral-950 dark:text-white dark:hover:border-white"
+                >
+                  <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+                  <span>{language === 'hi' ? 'गोपनीयता विवरण' : 'Privacy details'}</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="mt-6 grid gap-3 border-t border-neutral-200 pt-6 sm:grid-cols-3 dark:border-neutral-800">
+              <div>
+                <p className="text-xs font-bold text-neutral-950 dark:text-white">
+                  {language === 'hi' ? 'अंग्रेज़ी + हिंदी + हिंग्लिश' : 'English + Hindi + Hinglish'}
+                </p>
+                <p className="mt-0.5 text-xs text-neutral-600 dark:text-neutral-400">
+                  {language === 'hi'
+                    ? 'OTP, KYC धमकी, इनाम और संदिग्ध लिंक के लिए तय नियम।'
+                    : 'Fixed phrase rules and link checks for OTP, KYC, threats, and prizes.'}
+                </p>
+              </div>
+              <div>
+                <p className="text-xs font-bold text-neutral-950 dark:text-white">
+                  {language === 'hi' ? 'ScamCheck पेज पर कोई अपलोड नहीं' : 'Private on the ScamCheck page'}
+                </p>
+                <p className="mt-0.5 text-xs text-neutral-600 dark:text-neutral-400">
+                  {language === 'hi'
+                    ? 'वहाँ पेस्ट किया गया संदेश सर्वर, डेटाबेस या localStorage में नहीं जाता।'
+                    : 'Messages pasted there stay in browser memory — never saved or sent.'}
+                </p>
+              </div>
+              <div>
+                <p className="text-xs font-bold text-neutral-950 dark:text-white">
+                  {language === 'hi' ? 'हेल्पलाइन: 1930 · cybercrime.gov.in' : 'Helpline: 1930 · cybercrime.gov.in'}
+                </p>
+                <p className="mt-0.5 text-xs text-neutral-600 dark:text-neutral-400">
+                  {language === 'hi'
+                    ? 'कम स्कोर का मतलब यह नहीं है कि संदेश सुरक्षित है।'
+                    : 'A low score does not mean a message is safe.'}
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
 
       {/* Interactive 6-Stage Lifecycle Switcher */}
       <CinematicReveal>

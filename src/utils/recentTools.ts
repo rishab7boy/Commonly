@@ -26,6 +26,7 @@ const ROUTE_LABELS: Partial<Record<AppRoute, string>> = {
   '/forms': 'Smart Forms',
   '/documents': 'Documents & Letters',
   '/tools': 'File & PDF Tools',
+  '/scam-check': 'ScamCheck',
   '/calculators': 'Calculators & Planners',
   '/everyday-help': 'Everyday Help',
   '/profile': 'My Profile',

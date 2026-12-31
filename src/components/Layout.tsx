@@ -35,6 +35,7 @@ export function Layout({
   const primaryNav: Array<{ route: AppRoute; label: string }> = [
     { route: '/', label: t.nav.home },
     { route: '/security', label: 'Security' },
+    { route: '/scam-check', label: 'ScamCheck' },
     { route: '/trust', label: 'Trust' },
     { route: '/tools', label: t.nav.tools },
   ];

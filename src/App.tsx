@@ -15,6 +15,7 @@ import { IntroVideoPage } from './pages/IntroVideoPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { ProfileSetupPage } from './pages/ProfileSetupPage';
 import { ResultsPage } from './pages/ResultsPage';
+import { ScamCheckPage } from './pages/ScamCheckPage';
 import { ToolsPage } from './pages/ToolsPage';
 import { WorkspacePage } from './pages/WorkspacePage';
 import { LetterPage } from './pages/LetterPage';
@@ -52,6 +53,7 @@ const STATIC_ROUTES = new Set<string>([
   '/calculators',
   '/documents',
   '/tools',
+  '/scam-check',
   '/everyday-help',
   '/about',
   '/privacy',
@@ -470,6 +472,13 @@ function AppInner() {
           <ToolsPage
             initialTab={activeTab}
             prefill={toolPrefill}
+            onNavigate={(r) => navigate(r)}
+          />
+        )}
+
+        {route === '/scam-check' && (
+          <ScamCheckPage
+            language={language}
             onNavigate={(r) => navigate(r)}
           />
         )}

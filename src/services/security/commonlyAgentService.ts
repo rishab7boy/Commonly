@@ -78,6 +78,7 @@ const ALLOWED_ROUTES = new Set([
   '/forms',
   '/documents',
   '/tools',
+  '/scam-check',
   '/calculators',
   '/everyday-help',
   '/intro',
@@ -145,7 +146,7 @@ const AGENT_TOOLS = [
         route: {
           type: 'string',
           description:
-            'Exact route path, e.g. "/", "/security", "/security/repositories", "/security/findings", "/security/scans", "/security/reports", "/security/documents", "/security/compliance", "/security/digest", "/security/audit", "/security/team", "/security/integrations", "/security/settings", "/workspace", "/forms", "/documents", "/tools", "/calculators", "/everyday-help", "/intro", "/poster", "/trust", "/auth", "/profile".',
+            'Exact route path, e.g. "/", "/security", "/security/repositories", "/security/findings", "/security/scans", "/security/reports", "/security/documents", "/security/compliance", "/security/digest", "/security/audit", "/security/team", "/security/integrations", "/security/settings", "/workspace", "/forms", "/documents", "/tools", "/scam-check", "/calculators", "/everyday-help", "/intro", "/poster", "/trust", "/auth", "/profile".',
         },
         tab: {
           type: 'string',
@@ -931,7 +932,8 @@ Rules:
 2. After running tools, summarize plainly and honestly what you actually did, with exact numbers/results from tool outputs. Never invent findings, CVEs, or repo names.
 3. For destructive or sensitive actions not exposed as tools (like deleting the entire workspace/account or accepting risk without approver & expiry), politely explain the user must confirm manually on the relevant page.
 4. Keep replies clear, concise, warm, and free of markdown asterisks/clutter.
-5. Never ask users to paste passwords, API keys, or secrets into chat.`;
+5. Never ask users to paste passwords, API keys, or secrets into chat.
+6. If a user pastes a suspicious SMS or WhatsApp message or asks whether a message is a scam or fraud, tell them ScamCheck ("/scam-check") checks it privately on their device in the browser (do not claim text typed into this assistant is never sent to the server), and offer to navigate to "/scam-check".`;
 
 const FAST_NAV_TARGETS: Array<{ patterns: RegExp[]; route: string; label: string; tab?: string }> = [
   { patterns: [/^(open|go to|show|take me to)\s+(the\s+)?(risk inbox|findings|security findings)$/], route: '/security/findings', label: 'Risk Inbox' },
@@ -953,6 +955,7 @@ const FAST_NAV_TARGETS: Array<{ patterns: RegExp[]; route: string; label: string
   { patterns: [/^(open|go to|show|take me to)\s+(the\s+)?forms?$/], route: '/forms', label: 'Forms' },
   { patterns: [/^(open|go to|show|take me to)\s+(the\s+)?calculators?$/], route: '/calculators', label: 'Calculators' },
   { patterns: [/^(open|go to|show|take me to)\s+(the\s+)?tools?$/], route: '/tools', label: 'PDF & Image Tools' },
+  { patterns: [/^(open|go to|show|take me to)\s+(the\s+)?scam\s*check$/], route: '/scam-check', label: 'ScamCheck' },
   { patterns: [/^(open|go to|show|take me to)\s+(the\s+)?(intro|intro video)$/], route: '/intro', label: 'Intro Video' },
   { patterns: [/^(open|go to|show|take me to)\s+(the\s+)?home(\s+page)?$/], route: '/', label: 'Home' },
 ];
